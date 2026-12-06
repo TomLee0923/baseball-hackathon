@@ -1,0 +1,85 @@
+{
+  "n_files": 1020,
+  "n_games": 1020,
+  "games_by_season": {
+    "2023": 300,
+    "2024": 360,
+    "2025": 360
+  },
+  "n_rows": 77956,
+  "record_type_counts": {
+    "plate_appearance": 77490,
+    "baserunning_inning_end": 291,
+    "tiebreak_runner_placeholder": 85,
+    "substitution_only": 80,
+    "game_ended_mid_pa": 10
+  },
+  "quality_flag_counts": {
+    "empty_result": 466
+  },
+  "result_counts": {
+    "FO": 19213,
+    "GO": 13868,
+    "1B": 13605,
+    "SO": 13117,
+    "uBB": 5888,
+    "2B": 2935,
+    "FC": 2346,
+    "GIDP": 1561,
+    "HR": 1064,
+    "HBP": 995,
+    "SH": 894,
+    "E": 760,
+    "SF": 655,
+    "(空)": 466,
+    "3B": 350,
+    "IBB": 128,
+    "SH_E": 53,
+    "SH_FC": 34,
+    "ID": 8,
+    "SF_E": 6,
+    "IH": 4,
+    "H": 3,
+    "GIDP_E": 2,
+    "TP": 1
+  },
+  "runner_type_counts_by_season": {
+    "ADVANCE": {
+      "2023": 8214,
+      "2024": 9785,
+      "2025": 9096
+    },
+    "ADVANCED": {
+      "2023": 0,
+      "2024": 0,
+      "2025": 1
+    },
+    "CS": {
+      "2023": 177,
+      "2024": 187,
+      "2025": 239
+    },
+    "CS_E": {
+      "2023": 0,
+      "2024": 2,
+      "2025": 3
+    },
+    "PO": {
+      "2023": 26,
+      "2024": 21,
+      "2025": 38
+    },
+    "SB": {
+      "2023": 392,
+      "2024": 438,
+      "2025": 508
+    }
+  },
+  "game_outcomes": {
+    "home_win": 537,
+    "away_win": 468,
+    "tie": 15
+  },
+  "errors": [],
+  "duplicates": []
+}

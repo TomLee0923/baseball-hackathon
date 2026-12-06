@@ -1,0 +1,719 @@
+/* 戰術決策計算機 — 前端（無框架，直接呼叫 FastAPI；若頁面內嵌 window.__STATIC__ 則以靜態資料運作） */
+(() => {
+  "use strict";
+
+  // ---------------- State ----------------
+  const S = {
+    outs: 0, r1: true, r2: false, r3: false, inning: 8, diff: -1,
+    filterOn: false, f: { inningMin: "", inningMax: "", diffMin: "", diffMax: "", seasons: [] },
+    reSeason: "all",
+    calc: { o: 0, b: 1, so: 0, sb: 2, sr: 0, fo: 1, fb: 0 },
+  };
+  const STATIC = window.__STATIC__ || null;
+  const BASES = ["無人在壘", "一壘有人", "二壘有人", "一、二壘有人", "三壘有人", "一、三壘有人", "二、三壘有人", "滿壘"];
+  const RESULT_LABEL = {
+    "1B": "一壘安打", "2B": "二壘安打", "3B": "三壘安打", HR: "全壘打", IHR: "場內全壘打", SO: "三振", uBB: "四壞保送",
+    IBB: "故意四壞", HBP: "觸身", GO: "滾地出局", FO: "飛球出局", FC: "野手選擇", E: "失誤", SH: "犧牲觸擊", SF: "高飛犧牲打",
+    GIDP: "滾地雙殺", DP: "雙殺", TP: "三殺", SH_FC: "觸擊野選", SH_E: "觸擊失誤", SF_E: "犧飛失誤", GIDP_E: "雙殺失誤",
+    "(無結果)": "無打席結果", H: "H（未定義）",
+  };
+  const basesCode = () => (S.r1 ? 1 : 0) + (S.r2 ? 2 : 0) + (S.r3 ? 4 : 0);
+  const stateLabel = (o, b) => `${o} 出局・${BASES[b]}`;
+  const stateTitle = (o, b) => `${["無人", "一", "兩"][o]}出局、${BASES[b]}`;
+
+  // ---------------- Format ----------------
+  const f3 = (x) => (x == null ? "—" : Number(x).toFixed(3));
+  const f2 = (x) => (x == null ? "—" : Number(x).toFixed(2));
+  const pct = (x, d = 1) => (x == null ? "—" : (x * 100).toFixed(d) + "%");
+  const int = (x) => (x == null ? "—" : Number(x).toLocaleString("zh-TW"));
+  const sgn = (x, d = 3) => (x == null ? "—" : (x > 0 ? "+" : x < 0 ? "−" : "±") + Math.abs(x).toFixed(d));
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const diffText = (d) => (d === 0 ? "同分" : d > 0 ? `領先 ${d} 分` : `落後 ${-d} 分`);
+  const noteTag = (n) => (n ? `<span class="tag warn">${esc(n)}</span>` : "");
+  const $ = (sel) => document.querySelector(sel);
+
+  // ---------------- Data access ----------------
+  const memo = new Map();
+  async function get(path) {
+    if (memo.has(path)) return memo.get(path);
+    let p;
+    if (STATIC) {
+      const key = { "/api/meta": "meta", "/api/re-table": "reTable", "/api/steals": "steals", "/api/bunts": "bunts", "/api/quality": "quality" }[path];
+      p = Promise.resolve(STATIC[key]);
+    } else {
+      p = fetch(path).then((r) => { if (!r.ok) throw new Error(`${path} 回應 ${r.status}`); return r.json(); });
+    }
+    memo.set(path, p);
+    p.catch(() => memo.delete(path));
+    return p;
+  }
+  function requestBody() {
+    const body = { inning: S.inning, score_diff: S.diff, outs: S.outs, runner_on_first: S.r1, runner_on_second: S.r2, runner_on_third: S.r3 };
+    if (S.filterOn && !STATIC) {
+      const n = (v) => (v === "" || v == null ? null : Number(v));
+      body.filters = { inning_min: n(S.f.inningMin), inning_max: n(S.f.inningMax), diff_min: n(S.f.diffMin), diff_max: n(S.f.diffMax), seasons: S.f.seasons };
+    }
+    return body;
+  }
+  async function post(path, body) {
+    if (STATIC) {
+      const key = `${body.outs}-${(body.runner_on_first ? 1 : 0) + (body.runner_on_second ? 2 : 0) + (body.runner_on_third ? 4 : 0)}`;
+      return structuredClone(STATIC[path === "/api/scenario" ? "scenario" : "tactics"][key]);
+    }
+    const k = path + JSON.stringify(body);
+    if (memo.has(k)) return memo.get(k);
+    const p = fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(async (r) => {
+      if (!r.ok) {
+        const t = await r.json().catch(() => ({}));
+        throw new Error(t.detail ? (Array.isArray(t.detail) ? t.detail.map((d) => d.msg).join("；") : t.detail) : `${path} 回應 ${r.status}`);
+      }
+      return r.json();
+    });
+    memo.set(k, p);
+    p.catch(() => memo.delete(k));
+    return p;
+  }
+
+  // ---------------- Tooltip ----------------
+  const tip = $("#tip");
+  function showTip(el, x, y) {
+    tip.innerHTML = el.getAttribute("data-tip");
+    tip.classList.add("on");
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.min(window.innerWidth - w - 8, x + 14) + "px";
+    tip.style.top = Math.max(8, y - h - 12) + "px";
+  }
+  document.addEventListener("mousemove", (e) => {
+    const el = e.target.closest && e.target.closest("[data-tip]");
+    if (el) showTip(el, e.clientX, e.clientY); else tip.classList.remove("on");
+  });
+  document.addEventListener("focusin", (e) => {
+    const el = e.target.closest && e.target.closest("[data-tip]");
+    if (el) { const r = el.getBoundingClientRect(); showTip(el, r.left + r.width / 2, r.top); }
+  });
+  document.addEventListener("focusout", () => tip.classList.remove("on"));
+
+  // ---------------- Shared SVG bits ----------------
+  function miniDiamond(b, size = 26) {
+    const on = (bit) => (b & bit ? "var(--orange)" : "none");
+    const st = (bit) => (b & bit ? "var(--orange)" : "var(--slate)");
+    return `<svg class="mini" width="${size}" height="${size * 0.8}" viewBox="0 0 30 24" aria-hidden="true">
+      <rect x="11" y="1" width="8" height="8" transform="rotate(45 15 5)" fill="${on(2)}" stroke="${st(2)}" stroke-width="1.6"/>
+      <rect x="20" y="10" width="8" height="8" transform="rotate(45 24 14)" fill="${on(1)}" stroke="${st(1)}" stroke-width="1.6"/>
+      <rect x="2" y="10" width="8" height="8" transform="rotate(45 6 14)" fill="${on(4)}" stroke="${st(4)}" stroke-width="1.6"/>
+    </svg>`;
+  }
+  const binColor = (v) => (v < 0.3 ? "var(--bin-1)" : v < 0.6 ? "var(--bin-2)" : v < 1.0 ? "var(--bin-3)" : v < 1.5 ? "var(--bin-4)" : "var(--bin-5)");
+  function niceMax(v) {
+    const steps = [0.25, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5];
+    return steps.find((s) => s >= v) || Math.ceil(v);
+  }
+
+  // ---------------- Board (input panel) ----------------
+  function renderBoard() {
+    const b = basesCode();
+    const base = (bit, name, cx, cy, lx, ly) => `
+      <g class="base" role="button" tabindex="0" data-bit="${bit}" aria-pressed="${!!(b & bit)}" aria-label="${name}${b & bit ? "有人" : "無人"}，按一下切換">
+        <rect x="${cx - 14}" y="${cy - 14}" width="28" height="28" rx="3" transform="rotate(45 ${cx} ${cy})"/>
+        <text class="base-label" x="${lx}" y="${ly}">${name}</text>
+      </g>`;
+    const lamp = (k) => `<button class="lamp" type="button" data-out="${k}" aria-pressed="${S.outs >= k}" aria-label="${k} 出局" data-tip="設為 ${k} 出局（再按一次取消）"></button>`;
+    const fd = STATIC ? "disabled" : "";
+    $("#board").innerHTML = `
+      <h2>比賽局面</h2>
+      <p class="hint">點壘包放上跑者，點燈號設定出局數</p>
+      <svg class="diamond" viewBox="0 0 240 236" style="overflow:visible" role="group" aria-label="壘包">
+        <polygon class="field" points="120,32 208,120 120,208 32,120"/>
+        ${base(2, "二壘", 120, 32, 120, 66)}
+        ${base(1, "一壘", 208, 120, 208, 156)}
+        ${base(4, "三壘", 32, 120, 32, 156)}
+        <polygon class="home" points="108,200 132,200 132,212 120,224 108,212"/>
+        <text class="center-l1" id="board-re" x="120" y="124">—</text>
+        <text class="center-l2" x="120" y="144">得分期望值</text>
+      </svg>
+      <div class="outs" role="group" aria-label="出局數"><span class="label">出局</span>${lamp(1)}${lamp(2)}</div>
+      <div class="ctx">
+        <div class="stepper"><label id="lab-inn">局數</label>
+          <div class="ctrl" role="group" aria-labelledby="lab-inn"><button type="button" data-step="inning" data-d="-1" aria-label="局數減一">−</button><output>${S.inning}</output><button type="button" data-step="inning" data-d="1" aria-label="局數加一">＋</button></div></div>
+        <div class="stepper"><label id="lab-diff">我方分差</label>
+          <div class="ctrl" role="group" aria-labelledby="lab-diff"><button type="button" data-step="diff" data-d="-1" aria-label="分差減一">−</button><output>${S.diff > 0 ? "+" : ""}${S.diff}</output><button type="button" data-step="diff" data-d="1" aria-label="分差加一">＋</button></div></div>
+        <p class="ctx-note">${diffText(S.diff)}。局數與分差只用來描述情境，不改變得分期望值主值。</p>
+      </div>
+      <div class="filters">
+        <label class="switch"><input type="checkbox" id="f-on" ${S.filterOn ? "checked" : ""} ${fd}>
+          <span>另外只看符合局數、分差條件的歷史紀錄（描述性比較，樣本會變少）</span></label>
+        ${STATIC ? `<p class="disabled-note">靜態展示版沒有後端，條件篩選需在本機啟動服務後使用。</p>` : ""}
+        <div class="filter-grid" ${S.filterOn ? "" : "hidden"}>
+          <label>局數從<input type="number" min="1" max="20" data-f="inningMin" value="${S.f.inningMin}"></label>
+          <label>局數到<input type="number" min="1" max="20" data-f="inningMax" value="${S.f.inningMax}"></label>
+          <label>分差從<input type="number" min="-30" max="30" data-f="diffMin" value="${S.f.diffMin}"></label>
+          <label>分差到<input type="number" min="-30" max="30" data-f="diffMax" value="${S.f.diffMax}"></label>
+          <div class="wide seasons" role="group" aria-label="賽季">${[2023, 2024, 2025].map((y) => `<label><input type="checkbox" data-season="${y}" ${S.f.seasons.includes(y) ? "checked" : ""}>${y}</label>`).join("")}</div>
+          <div class="wide"><button type="button" class="seg-like" id="f-near" style="background:var(--navy-2);border:1px solid var(--navy-3);color:#fff;border-radius:4px;padding:5px 10px;cursor:pointer;font-size:13px">帶入目前局數與分差（±1）</button></div>
+        </div>
+      </div>`;
+    get("/api/re-table").then((t) => {
+      const c = t.cells.find((x) => x.outs === S.outs && x.bases === basesCode());
+      const el = $("#board-re"); if (el && c) el.textContent = c.RE.toFixed(3);
+    }).catch(() => {});
+  }
+
+  let qTimer = null;
+  function changed(board = true) {
+    if (board) renderBoard();
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => { if (route() === "query") renderQuery(); }, 120);
+  }
+  $("#board").addEventListener("click", (e) => {
+    const baseEl = e.target.closest(".base");
+    if (baseEl) { toggleBase(+baseEl.dataset.bit); return; }
+    const lamp = e.target.closest(".lamp");
+    if (lamp) { const k = +lamp.dataset.out; S.outs = S.outs >= k ? k - 1 : k; changed(); return; }
+    const st = e.target.closest("[data-step]");
+    if (st) {
+      const d = +st.dataset.d;
+      if (st.dataset.step === "inning") S.inning = Math.min(20, Math.max(1, S.inning + d));
+      else S.diff = Math.min(30, Math.max(-30, S.diff + d));
+      changed();
+      return;
+    }
+    if (e.target.id === "f-near") {
+      S.f.inningMin = Math.max(1, S.inning - 1); S.f.inningMax = Math.min(20, S.inning + 1);
+      S.f.diffMin = S.diff - 1; S.f.diffMax = S.diff + 1; changed();
+    }
+  });
+  $("#board").addEventListener("keydown", (e) => {
+    const baseEl = e.target.closest(".base");
+    if (baseEl && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleBase(+baseEl.dataset.bit, true); }
+  });
+  $("#board").addEventListener("change", (e) => {
+    if (e.target.id === "f-on") { S.filterOn = e.target.checked; changed(); return; }
+    if (e.target.dataset.f) { S.f[e.target.dataset.f] = e.target.value; changed(false); return; }
+    if (e.target.dataset.season) {
+      const y = +e.target.dataset.season;
+      S.f.seasons = e.target.checked ? [...S.f.seasons, y].sort() : S.f.seasons.filter((v) => v !== y);
+      changed(false);
+    }
+  });
+  function toggleBase(bit, refocus = false) {
+    if (bit === 1) S.r1 = !S.r1; if (bit === 2) S.r2 = !S.r2; if (bit === 4) S.r3 = !S.r3;
+    changed();
+    if (refocus) { const el = document.querySelector(`.base[data-bit="${bit}"]`); if (el) el.focus(); }
+  }
+
+  // ---------------- Query view ----------------
+  let queryToken = 0;
+  async function renderQuery() {
+    const token = ++queryToken;
+    const main = $("#main");
+    const body = requestBody();
+    let sc, tc;
+    try {
+      [sc, tc] = await Promise.all([post("/api/scenario", body), post("/api/tactics", body)]);
+    } catch (err) {
+      if (token === queryToken) main.innerHTML = errorBox(err);
+      return;
+    }
+    if (token !== queryToken) return;
+    const o = S.outs, b = basesCode();
+    const re = sc.run_expectancy;
+    const base = tc.baseline;
+    const seasons = Object.entries(re.by_season || {});
+    main.innerHTML = `
+      <p class="context-line">第 ${S.inning} 局・${diffText(S.diff)}・<b>${stateLabel(o, b)}</b></p>
+      <h1>${stateTitle(o, b)}，這半局平均還能得 ${f2(re.mean)} 分</h1>
+      <div class="answer">
+        <div class="big num" aria-label="得分期望值 ${f3(re.mean)} 分">${f3(re.mean)}<small>分</small></div>
+        <div class="facts">
+          <div class="fact"><span class="v num">${int(re.n)}</span><span class="k">歷史樣本（筆）</span></div>
+          <div class="fact"><span class="v num">${f3(re.se)}</span><span class="k">標準誤</span></div>
+          <div class="fact" data-tip="這個局面之後，半局至少得 1 分的比例：<b>${int(base.p_score.k)} / ${int(base.p_score.n)}</b>"><span class="v num">${pct(base.p_score.pct)}</span><span class="k">之後至少得 1 分</span></div>
+          ${seasons.map(([y, v]) => `<div class="fact" data-tip="${y} 年：n = ${int(v.n)}，標準誤 ${f3(v.se)}"><span class="v num">${f3(v.mean)}</span><span class="k">${y} 年</span></div>`).join("")}
+        </div>
+        <p class="answer-note">這不是「${Math.round(re.mean * 100)}% 機率得分」，也不是每次都會得到 ${f2(re.mean)} 分。${re.note ? "（" + re.note + "）" : ""}</p>
+      </div>
+      ${sc.filtered ? filteredBlock(sc.filtered) : ""}
+      ${tacticsBlock(tc, sc)}
+      ${outcomesBlock(sc)}
+      ${transitionsBlock(sc)}
+      ${buntBlock(sc)}
+      <section class="block">
+        <h2>白話解釋與限制</h2>
+        <ul class="reading">${(sc.interpretation || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+        <div class="callout neutral small">${(sc.caveats || []).map(esc).join("<br>")}</div>
+      </section>
+      ${footer()}`;
+  }
+
+  function filteredBlock(fl) {
+    const r = fl.run_expectancy;
+    return `<div class="callout"><b>條件篩選：${esc(fl.filters)}</b><br>
+      符合條件的歷史紀錄 <span class="num" style="font-size:17px">${int(r.n)}</span> 筆，平均剩餘得分 <span class="num" style="font-size:17px">${f3(r.mean)}</span>
+      ${r.se != null ? `（標準誤 ${f3(r.se)}）` : ""} ${noteTag(r.note)}<br><span class="muted small">${esc(fl.caveat)} 下方的戰術比較也改用這個子集合的歷史紀錄；模型估計仍用全聯盟 RE。</span></div>`;
+  }
+
+  // ----- tactics -----
+  function tacticsBlock(tc, sc) {
+    const v0 = tc.baseline.RE;
+    const opts = tc.options;
+    const rowsAvail = opts.filter((o) => o.available);
+    // scale
+    const vals = [v0];
+    rowsAvail.forEach((o) => {
+      const h = o.history;
+      if (h.mean != null) { vals.push(h.mean + 1.96 * (h.se || 0)); vals.push(h.mean - 1.96 * (h.se || 0)); }
+      if (o.model.expected_runs != null) vals.push(o.model.expected_runs);
+      if (o.model.ideal_sacrifice_value != null) vals.push(o.model.ideal_sacrifice_value);
+    });
+    // 點圖不需要從 0 開始：依資料範圍取刻度，讓差距看得清楚
+    const lo0 = Math.max(0, Math.min(...vals)), hi0 = Math.max(...vals);
+    const step = [0.05, 0.1, 0.2, 0.25, 0.5, 1].find((s) => (hi0 - lo0) / s <= 6) || 1;
+    const xmin = Math.max(0, Math.floor((lo0 - step * 0.3) / step) * step);
+    const xmax = Math.ceil((hi0 + step * 0.3) / step) * step;
+    const W = 760, L = 200, R = 120, rowH = 64, top = 34;
+    const H = top + opts.length * rowH + 28;
+    const x = (v) => L + ((Math.max(xmin, Math.min(xmax, v)) - xmin) / (xmax - xmin)) * (W - L - R);
+    const ticks = [];
+    for (let t = xmin; t <= xmax + 1e-9; t += step) ticks.push(+t.toFixed(2));
+    let svg = `<svg class="tactic-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="三種戰術的預期得分比較">`;
+    ticks.forEach((t) => {
+      svg += `<line x1="${x(t)}" x2="${x(t)}" y1="${top - 6}" y2="${H - 24}" stroke="var(--line)" stroke-width="1"/>
+              <text x="${x(t)}" y="${H - 6}" text-anchor="middle">${t}</text>`;
+    });
+    svg += `<line x1="${x(v0)}" x2="${x(v0)}" y1="${top - 14}" y2="${H - 24}" stroke="var(--orange)" stroke-width="2" stroke-dasharray="5 4"/>
+            <text x="${x(v0)}" y="${top - 18}" text-anchor="middle" style="fill:var(--orange);font-weight:700">不採取戰術 ${f3(v0)}</text>`;
+    opts.forEach((o, i) => {
+      const cy = top + i * rowH + rowH / 2;
+      svg += `<text class="row-name" x="0" y="${cy - 2}">${esc(o.name)}</text>`;
+      if (!o.available) {
+        svg += `<text class="row-sub" x="0" y="${cy + 17}">${esc(o.reason || "此局面通常不是這個戰術的情境")}</text>`;
+        return;
+      }
+      const h = o.history, m = o.model;
+      svg += `<text class="row-sub" x="0" y="${cy + 17}">歷史樣本 n = ${int(h.n)}${h.note ? "・" + h.note : ""}</text>`;
+      if (o.key === "bunt" && m.ideal_sacrifice_value != null) {
+        const xi = x(m.ideal_sacrifice_value);
+        svg += `<g data-tip="理想犧牲（打者出局、跑者各進一壘）→ ${esc(m.ideal_sacrifice_state)}<br>RE <b>${f3(m.ideal_sacrifice_value)}</b>（${sgn(m.ideal_vs_state)}）">
+          <line x1="${xi}" x2="${xi}" y1="${cy - 13}" y2="${cy + 13}" stroke="var(--slate)" stroke-width="2"/>
+          <text x="${xi}" y="${cy + 26}" text-anchor="middle" style="font-size:11px">理想犧牲</text>
+          <rect x="${xi - 8}" y="${cy - 16}" width="16" height="44" fill="transparent"/></g>`;
+      }
+      if (h.mean != null && h.se != null) {
+        const lo = x(h.mean - 1.96 * h.se), hi = x(h.mean + 1.96 * h.se);
+        svg += `<g data-tip="<b>歷史描述</b>：${esc(h.definition)}<br>平均剩餘得分 <b>${f3(h.mean)}</b>，95% 區間 ${f3(h.mean - 1.96 * h.se)}–${f3(h.mean + 1.96 * h.se)}<br>n = ${int(h.n)}">
+          <line x1="${lo}" x2="${hi}" y1="${cy + 6}" y2="${cy + 6}" stroke="var(--navy)" stroke-width="2"/>
+          <circle cx="${x(h.mean)}" cy="${cy + 6}" r="6" fill="#fff" stroke="var(--navy)" stroke-width="2.2"/>
+          <rect x="${lo - 4}" y="${cy - 4}" width="${hi - lo + 8}" height="20" fill="transparent"/></g>`;
+      }
+      if (m.expected_runs != null) {
+        const xm = x(m.expected_runs);
+        svg += `<g data-tip="<b>模型估計</b>：${esc(m.method)}<br>預期得分 <b>${f3(m.expected_runs)}</b>（${sgn(m.expected_runs - v0)}）">
+          <rect x="${xm - 6}" y="${cy - 16}" width="12" height="12" transform="rotate(45 ${xm} ${cy - 10})" fill="var(--navy)"/>
+          <rect x="${xm - 10}" y="${cy - 22}" width="20" height="22" fill="transparent"/></g>`;
+        const d = m.expected_runs - v0;
+        svg += `<text class="val" x="${W - R + 16}" y="${cy - 1}">${f3(m.expected_runs)}</text>
+                <text x="${W - R + 16}" y="${cy + 17}" class="${d >= 0 ? "delta-up" : "delta-down"}">${sgn(d)} 分</text>`;
+      }
+    });
+    svg += `</svg>`;
+
+    return `<section class="block">
+      <h2>正常打擊、短打、盜壘，放在同一把尺上</h2>
+      <p class="lede">以這半局的平均得分（RE）比較，橫軸只顯示資料所在的範圍。菱形是用 RE 與成功率推算的模型估計；空心圓是實際採取該行為的歷史打席平均與 95% 區間，含教練選擇偏誤，不代表因果效果。</p>
+      <div class="legend"><span><i class="key-model"></i>模型估計</span><span><i class="key-hist"></i>歷史描述（±95%）</span><span><i class="key-base"></i>不採取戰術的 RE</span></div>
+      <div class="panel">${svg}</div>
+      <div class="tactic-cards">${opts.map((o) => tacticCard(o, v0)).join("")}</div>
+      <h3 style="margin-top:22px">判讀</h3>
+      <ul class="reading">${tc.reading.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+    </section>`;
+  }
+
+  const kn = (o) => (o && o.n ? `${int(o.k)} / ${int(o.n)}` : "—");
+  function tacticCard(o, v0) {
+    if (!o.available) {
+      return `<div class="tcard off"><h3>${esc(o.name)}</h3><p class="small">${esc(o.reason || "兩出局或無人在壘時，通常不採取犧牲觸擊；下方只列歷史描述。")}</p>
+        ${o.history && o.history.n ? `<dl><dt>有觸擊代碼的打席</dt><dd>${int(o.history.n)}</dd><dt>平均剩餘得分</dt><dd>${f3(o.history.mean)}</dd></dl>` : ""}</div>`;
+    }
+    const h = o.history, m = o.model;
+    let hist = `<dt>平均剩餘得分</dt><dd>${f3(h.mean)}</dd><dt>與局面 RE 差</dt><dd>${sgn(h.diff_vs_state)}</dd><dt>之後至少得 1 分</dt><dd data-tip="${kn(h.p_score)}">${pct(h.p_score && h.p_score.pct)}</dd>`;
+    let model = "";
+    if (o.key === "normal") {
+      model = `<dt>預期得分</dt><dd>${f3(m.expected_runs)}</dd>`;
+    } else if (o.key === "bunt") {
+      hist += `<dt>犧牲觸擊成功</dt><dd>${kn(h.sacrifice)}</dd><dt>觸擊安打</dt><dd>${kn(h.bunt_hit)}</dd><dt>雙殺</dt><dd>${kn(h.double_play)}</dd>`;
+      model = `<dt>理想犧牲後</dt><dd style="font-family:var(--text);font-size:13px;font-weight:400">${esc(m.ideal_sacrifice_state)}</dd><dt>理想犧牲 RE</dt><dd>${f3(m.ideal_sacrifice_value)}（${sgn(m.ideal_vs_state)}）</dd>`;
+    } else if (o.key === "steal") {
+      const s = h.success, lg = h.league_same_target;
+      hist = `<dt>本局面成功</dt><dd>${kn(s)}（${pct(s.pct, 0)}）</dd><dt>全聯盟同類</dt><dd>${kn(lg)}（${pct(lg.pct, 0)}）</dd>` + hist;
+      model = `<dt>成功後</dt><dd style="font-family:var(--text);font-size:13px;font-weight:400">${esc(m.success_state)}</dd>
+        <dt>失敗後</dt><dd style="font-family:var(--text);font-size:13px;font-weight:400">${esc(m.fail_state)}</dd>
+        <dt>損益兩平成功率</dt><dd>${pct(m.p_star, 1)}</dd><dt>採用成功率</dt><dd data-tip="${esc(m.p_source)}">${pct(m.p_used, 1)}</dd>
+        <dt>預期得分</dt><dd>${f3(m.expected_runs)}（${sgn(m.expected_runs - v0)}）</dd>`;
+    }
+    return `<div class="tcard"><h3>${esc(o.name)} ${noteTag(h.note)}</h3>
+      <p class="layer">歷史描述</p><dl>${hist}</dl>
+      <p class="layer">模型估計</p><dl>${model}</dl>
+      ${o.key === "steal" ? stealGauge(h.success, m.p_star) : ""}
+      <p class="small muted" style="margin:10px 0 0">${esc(h.definition)}</p></div>`;
+  }
+
+  function stealGauge(s, pStar) {
+    const W = 300, x = (p) => 10 + p * (W - 20);
+    let g = `<div class="gauge"><svg viewBox="0 0 ${W} 46" role="img" aria-label="成功率與損益兩平門檻">
+      <line x1="10" x2="${W - 10}" y1="20" y2="20" stroke="var(--line)" stroke-width="6" stroke-linecap="round"/>`;
+    [0, 0.25, 0.5, 0.75, 1].forEach((t) => (g += `<text x="${x(t)}" y="42" text-anchor="middle" style="font-size:10.5px;fill:var(--muted)">${t * 100}%</text>`));
+    if (s && s.n && s.ci_low != null) {
+      g += `<g data-tip="本局面成功率 <b>${pct(s.pct)}</b>（${kn(s)}）<br>95% 區間 ${pct(s.ci_low)}–${pct(s.ci_high)}">
+        <line x1="${x(s.ci_low)}" x2="${x(s.ci_high)}" y1="20" y2="20" stroke="var(--navy)" stroke-width="6" stroke-linecap="round"/>
+        <circle cx="${x(s.pct)}" cy="20" r="6.5" fill="#fff" stroke="var(--navy)" stroke-width="2.5"/></g>`;
+    }
+    if (pStar != null) {
+      g += `<g data-tip="損益兩平成功率 <b>${pct(pStar)}</b>：高於它，嘗試的預期得分才不低於不跑"><line x1="${x(pStar)}" x2="${x(pStar)}" y1="6" y2="32" stroke="var(--orange)" stroke-width="3"/>
+        <text x="${x(pStar)}" y="5" text-anchor="middle" style="font-size:10px;fill:var(--orange);font-weight:700" dy="0">門檻</text></g>`;
+    }
+    return g + `</svg></div>`;
+  }
+
+  // ----- outcomes -----
+  function outcomesBlock(sc) {
+    const rows = sc.outcomes;
+    const v0 = sc.run_expectancy.mean;
+    const maxPct = Math.max(...rows.map((r) => r.pct));
+    const xmax = niceMax(Math.max(v0, ...rows.map((r) => r.mean_runs_remaining)) * 1.05);
+    const dot = (v) => {
+      const X = (t) => 6 + (t / xmax) * 188;
+      const cls = v > v0 ? "var(--orange)" : "var(--bin-4)";
+      return `<svg viewBox="0 0 200 22" preserveAspectRatio="none" aria-hidden="true">
+        <line x1="6" x2="194" y1="11" y2="11" stroke="var(--line)"/>
+        <line x1="${X(v0)}" x2="${X(v0)}" y1="2" y2="20" stroke="var(--orange)" stroke-dasharray="3 3" stroke-width="1.5"/>
+        <line x1="${X(Math.min(v, v0))}" x2="${X(Math.max(v, v0))}" y1="11" y2="11" stroke="${cls}" stroke-width="2"/>
+        <circle cx="${X(v)}" cy="11" r="5" fill="${cls}"/></svg>`;
+    };
+    return `<section class="block">
+      <h2>同一個局面，打席結果讓後續得分差很多</h2>
+      <p class="lede">各類打席結果的占比，以及從打席開始算起的平均剩餘得分。虛線是這個局面的 RE ${f3(v0)}；橘色高於、藍灰低於。</p>
+      <div class="panel table-wrap"><table>
+        <thead><tr><th>結果類別</th><th class="bar-cell">占比</th><th class="r">筆數</th><th style="width:26%">平均剩餘得分</th><th class="r">分</th><th class="r">與 RE 差</th></tr></thead>
+        <tbody>${rows.map((r) => `<tr>
+          <td>${esc(r.category)} ${noteTag(r.note)}</td>
+          <td class="bar-cell" data-tip="${esc(r.category)}：<b>${int(r.n)}</b> / ${int(sc.run_expectancy.n)}（${pct(r.pct)}）"><div style="display:flex;align-items:center;gap:8px"><div class="hbar" style="width:${(r.pct / maxPct) * 78}%"></div><span class="num" style="font-size:15px">${pct(r.pct)}</span></div></td>
+          <td class="n">${int(r.n)}</td>
+          <td class="dotcell" data-tip="本打席得分 ${f3(r.mean_runs_on_play)}＋打席後 ${f3(r.mean_runs_after)}＝<b>${f3(r.mean_runs_remaining)}</b>">${dot(r.mean_runs_remaining)}</td>
+          <td class="n">${f3(r.mean_runs_remaining)}</td>
+          <td class="n" style="color:${r.mean_runs_remaining > v0 ? "var(--orange)" : "var(--slate)"}">${sgn(r.mean_runs_remaining - v0)}</td></tr>`).join("")}</tbody></table></div>
+    </section>`;
+  }
+
+  function transitionsBlock(sc) {
+    return `<section class="block">
+      <h2>打完這個打席，下一個局面通常是…</h2>
+      <p class="lede">同半局下一個真實打席開始時的局面（前 8 種），以及該局面的 RE 與實際打席後平均得分。</p>
+      <div class="panel table-wrap"><table>
+        <thead><tr><th>下一個局面</th><th class="r">占比</th><th class="r">筆數</th><th class="r">本打席得分</th><th class="r">之後平均得分</th><th class="r">該局面 RE</th></tr></thead>
+        <tbody>${sc.transitions.map((t) => {
+          const b = t.next_state === "half_end" ? null : +t.next_state.split("-")[1];
+          return `<tr><td>${b == null ? "" : miniDiamond(b)} ${esc(t.label)}</td><td class="n">${pct(t.pct)}</td><td class="n">${int(t.n)}</td>
+            <td class="n">${f3(t.mean_runs_on_play)}</td><td class="n">${f3(t.mean_runs_after)}</td><td class="n">${f3(t.next_state_RE)}</td></tr>`;
+        }).join("")}</tbody></table></div>
+    </section>`;
+  }
+
+  function buntBlock(sc) {
+    const bc = sc.bunt_comparison;
+    const a = bc.with_bunt_code, z = bc.without_bunt_code;
+    if (!a.n) return `<section class="block"><h2>觸擊歷史比較</h2><p class="lede">這個局面沒有記錄到觸擊代碼的打席。</p></section>`;
+    const rows = [["有觸擊代碼", a], ["未偵測觸擊代碼", z]];
+    const xmax = niceMax(Math.max(...rows.map(([, r]) => (r.mean || 0) + 1.96 * (r.se || 0))) * 1.05);
+    const W = 640, L = 150, R = 80, X = (v) => L + (Math.max(0, v) / xmax) * (W - L - R);
+    let svg = `<svg class="tactic-chart" viewBox="0 0 ${W} 110" role="img" aria-label="觸擊代碼組比較">`;
+    rows.forEach(([name, r], i) => {
+      const cy = 28 + i * 40;
+      svg += `<text class="row-name" x="0" y="${cy + 5}">${name}</text>`;
+      if (r.mean == null) return;
+      const lo = X(r.mean - 1.96 * (r.se || 0)), hi = X(r.mean + 1.96 * (r.se || 0));
+      svg += `<g data-tip="${name}：n = ${int(r.n)}<br>平均剩餘得分 <b>${f3(r.mean)}</b>（標準誤 ${f3(r.se)}）">
+        <rect x="${L}" y="${cy - 8}" width="${Math.max(2, X(r.mean) - L)}" height="16" rx="0" fill="${i === 0 ? "var(--bin-3)" : "var(--bin-2)"}"/>
+        <line x1="${lo}" x2="${hi}" y1="${cy}" y2="${cy}" stroke="var(--navy)" stroke-width="2"/>
+        <line x1="${lo}" x2="${lo}" y1="${cy - 5}" y2="${cy + 5}" stroke="var(--navy)" stroke-width="2"/><line x1="${hi}" x2="${hi}" y1="${cy - 5}" y2="${cy + 5}" stroke="var(--navy)" stroke-width="2"/></g>
+        <text class="val" x="${W - R + 12}" y="${cy + 6}">${f3(r.mean)}</text>`;
+    });
+    svg += `<text x="${L}" y="104">0</text><text x="${W - R}" y="104" text-anchor="end">${xmax}</text></svg>`;
+    return `<section class="block">
+      <h2>有觸擊代碼的打席，平均${bc.diff < 0 ? "少" : "多"} ${f3(Math.abs(bc.diff || 0))} 分</h2>
+      <p class="lede">但這不能證明短打${bc.diff < 0 ? "有害" : "有效"}：會被安排短打的打者、比分與局數本來就不同（選擇偏誤）；兩組差距約 ${bc.z != null ? Math.abs(bc.z).toFixed(1) : "—"} 個標準誤${bc.z != null && Math.abs(bc.z) < 2 ? "，還不到 2 個標準誤" : ""}。</p>
+      <div class="panel">${svg}<p class="small muted" style="margin:6px 0 0">${esc(bc.definition)} 橫線為 ±95% 區間。</p></div>
+      ${sc.bunt_attempt_results.length ? `<div class="panel table-wrap"><h3>有觸擊代碼的打席，最後的結果</h3><table>
+        <thead><tr><th>結果</th><th class="r">比例</th><th class="r">筆數 / 全部</th><th class="r">平均剩餘得分</th></tr></thead>
+        <tbody>${sc.bunt_attempt_results.slice(0, 10).map((r) => `<tr><td>${esc(RESULT_LABEL[r.result] || r.result)} <span class="muted small">${esc(r.result)}</span></td>
+          <td class="n">${pct(r.pct)}</td><td class="n">${int(r.n)} / ${int(r.of)}</td><td class="n">${f3(r.mean_runs_remaining)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    </section>`;
+  }
+
+  // ---------------- RE table view ----------------
+  async function renderRE() {
+    const main = $("#main");
+    let t;
+    try { t = await get("/api/re-table"); } catch (e) { main.innerHTML = errorBox(e); return; }
+    const pick = (c) => (S.reSeason === "all" ? { RE: c.RE, n: c.n, se: c.se } : c.by_season[S.reSeason]);
+    const cells = {}; t.cells.forEach((c) => (cells[`${c.outs}-${c.bases}`] = c));
+    const cur = `${S.outs}-${basesCode()}`;
+    let grid = `<div class="h"></div><div class="h">0 出局</div><div class="h">1 出局</div><div class="h">2 出局</div>`;
+    for (let b = 0; b < 8; b++) {
+      grid += `<div class="h row"><span class="code">${b}</span>${miniDiamond(b, 22)} ${BASES[b]}</div>`;
+      for (let o = 0; o < 3; o++) {
+        const c = cells[`${o}-${b}`], v = pick(c);
+        const dark = v.RE >= 1.0;
+        grid += `<button type="button" class="cell ${dark ? "dark" : ""} ${cur === `${o}-${b}` ? "sel" : ""}" style="background:${binColor(v.RE)}"
+          data-o="${o}" data-b="${b}" data-tip="${stateLabel(o, b)}<br>RE <b>${f3(v.RE)}</b>　n = ${int(v.n)}　標準誤 ${f3(v.se)}<br>按一下查看這個局面"
+          aria-label="${stateLabel(o, b)}，RE ${f3(v.RE)}，樣本 ${v.n}"><span class="re">${f3(v.RE)}</span><span class="n">n ${int(v.n)}</span></button>`;
+      }
+    }
+    main.innerHTML = `
+      <h1>24 種局面的得分期望值</h1>
+      <p class="lede">出局數 × 壘況，共 24 格。每格是「從這個局面到半局結束，平均還能得幾分」，附樣本數。按任一格可直接查看該局面的完整分析。</p>
+      <div class="seg" role="group" aria-label="賽季">${[["all", "三季合併"], ["2023", "2023"], ["2024", "2024"], ["2025", "2025"]].map(([k, l]) =>
+        `<button type="button" data-season="${k}" aria-pressed="${S.reSeason === k}">${l}</button>`).join("")}</div>
+      <div class="panel" style="margin-top:14px"><div class="heat">${grid}</div>
+        <div class="bins"><span><i style="background:var(--bin-1)"></i>&lt;0.3</span><span><i style="background:var(--bin-2)"></i>0.3–0.6</span><span><i style="background:var(--bin-3)"></i>0.6–1.0</span><span><i style="background:var(--bin-4)"></i>1.0–1.5</span><span><i style="background:var(--bin-5)"></i>≥1.5 分</span><span>橘框＝目前局面</span></div>
+      </div>
+      <div class="callout neutral">樣本最少的一格是 0 出局、三壘有人（n = 187）。各季分開看時樣本會縮小約三分之一，年度間的差異要和標準誤一起看。</div>
+      ${footer()}`;
+    main.querySelectorAll(".seg button").forEach((btn) => btn.addEventListener("click", () => { S.reSeason = btn.dataset.season; renderRE(); }));
+    main.querySelectorAll(".cell").forEach((btn) => btn.addEventListener("click", () => {
+      S.outs = +btn.dataset.o; const b = +btn.dataset.b; S.r1 = !!(b & 1); S.r2 = !!(b & 2); S.r3 = !!(b & 4);
+      location.hash = "#query";
+    }));
+  }
+
+  // ---------------- Steal view ----------------
+  async function renderSteal() {
+    const main = $("#main");
+    let s, t;
+    try { [s, t] = await Promise.all([get("/api/steals"), get("/api/re-table")]); } catch (e) { main.innerHTML = errorBox(e); return; }
+    const c = s.counts;
+    const rows = s.classic.filter((r) => r.attempts >= 5);
+    const W = 760, L = 210, R = 150, rowH = 50, top = 30, H = top + rows.length * rowH + 26;
+    const x0 = 0.3, x1 = 1.0, X = (p) => L + ((Math.max(x0, Math.min(x1, p)) - x0) / (x1 - x0)) * (W - L - R);
+    let svg = `<svg class="tactic-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="盜壘成功率與損益兩平門檻">`;
+    [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0].forEach((p) => (svg += `<line x1="${X(p)}" x2="${X(p)}" y1="${top - 8}" y2="${H - 22}" stroke="var(--line)"/><text x="${X(p)}" y="${H - 5}" text-anchor="middle">${Math.round(p * 100)}%</text>`));
+    rows.forEach((r, i) => {
+      const cy = top + i * rowH + rowH / 2;
+      const small = r.attempts < 30;
+      svg += `<text class="row-name" x="0" y="${cy}">${r.steal}・${r.outs} 出局</text><text class="row-sub" x="0" y="${cy + 17}">嘗試 ${int(r.attempts)} 次${small ? "・樣本偏少" : ""}</text>`;
+      if (r.ci_low != null) {
+        svg += `<g data-tip="${esc(r.state)} ${r.steal}<br>成功 <b>${int(r.success)} / ${int(r.attempts)}</b>（${pct(r.rate)}）<br>95% 區間 ${pct(r.ci_low)}–${pct(r.ci_high)}<br>另有牽制出局 ${r.pickoffs} 次">
+          <line x1="${X(r.ci_low)}" x2="${X(r.ci_high)}" y1="${cy}" y2="${cy}" stroke="${small ? "var(--bin-3)" : "var(--navy)"}" stroke-width="3"/>
+          <circle cx="${X(r.rate)}" cy="${cy}" r="7" fill="#fff" stroke="${small ? "var(--bin-3)" : "var(--navy)"}" stroke-width="2.5"/>
+          <rect x="${X(r.ci_low) - 4}" y="${cy - 12}" width="${X(r.ci_high) - X(r.ci_low) + 8}" height="24" fill="transparent"/></g>`;
+      }
+      if (r.p_star != null) {
+        svg += `<g data-tip="損益兩平 <b>${pct(r.p_star)}</b><br>不跑 ${f3(r.V0)}｜成功 ${f3(r.V_success)}｜失敗 ${f3(r.V_fail)}"><line x1="${X(r.p_star)}" x2="${X(r.p_star)}" y1="${cy - 14}" y2="${cy + 14}" stroke="var(--orange)" stroke-width="3"/><rect x="${X(r.p_star) - 6}" y="${cy - 16}" width="12" height="32" fill="transparent"/></g>`;
+      }
+      const vcol = r.verdict === "低於門檻" ? "var(--slate)" : r.verdict === "高於門檻" ? "var(--orange)" : "var(--muted)";
+      svg += `<text class="val" x="${W - R + 14}" y="${cy}">${pct(r.rate, 0)} vs ${pct(r.p_star, 0)}</text><text x="${W - R + 14}" y="${cy + 17}" style="fill:${vcol}">${r.verdict || ""}</text>`;
+    });
+    svg += `</svg>`;
+
+    const v = s.validation;
+    const statusName = { ok: "重建成功", ambiguous: "多名跑者、無法判定是誰", mixed_unobserved: "同一球有其他推進且看不到結果", inconsistent_with_observed: "與觀察到的局面不一致", not_first_runner_event: "不是打席中第一個跑壘事件" };
+    main.innerHTML = `
+      <h1>盜壘：成功率要多高才划算</h1>
+      <p class="lede">三季整體盜壘成功率 ${pct(s.overall_rate)}（${int(c.SB)} ÷ (${int(c.SB)} + ${int(c.CS)} + ${int(c.CS_E)})），幾乎就落在無人出局盜二壘的損益兩平線上。拆開出局數看，結論並不一樣。</p>
+      <div class="legend"><span><i class="key-hist"></i>實際成功率（±95% 區間）</span><span><i style="width:3px;height:14px;background:var(--orange)"></i>損益兩平門檻</span></div>
+      <div class="panel">${svg}</div>
+      <p class="small muted">只列嘗試至少 5 次的情境。門檻用 24 格 RE 推算：p* =（不跑 − 失敗）÷（成功 − 失敗）。未計牽制、暴投與失敗後跑者留壘等分支；成功率只計 SB、CS、CS_E，牽制出局另列。</p>
+
+      <section class="block">
+        <h2>這些盜壘是怎麼重建的</h2>
+        <p class="lede">來源的打席局面（PA.outs、PA.bases）是「最後一球之前」的局面，已經包含打席中途的盜壘結果，所以不能直接拿來當盜壘當下的局面。我們改用前一個打席結束時的局面當起點，再依跑者紀錄推回盜壘後的局面。</p>
+        <div class="grid-3">
+          <div class="panel"><div class="num" style="font-size:44px;font-weight:600;line-height:1">${pct(s.reconstruction_rate)}</div><p class="small muted" style="margin:6px 0 0">${int(s.n_events)} 個盜壘相關事件中，重建出 ${int(s.n_reconstructed)} 個的起點與結果</p></div>
+          <div class="panel"><div class="num" style="font-size:44px;font-weight:600;line-height:1">${pct(v.match_rate)}</div><p class="small muted" style="margin:6px 0 0">推論規則與可直接觀察的盜壘後局面一致（${int(v.n_match)} / ${int(v.n_checked)}）</p></div>
+          <div class="panel"><div class="num" style="font-size:44px;font-weight:600;line-height:1">${pct(s.pa_bases_semantics.sb_rows_with_runner_on_2nd_in_PA_bases)}</div><p class="small muted" style="margin:6px 0 0">盜壘成功所在打席，PA.bases 已有人在二壘——就是這個語意造成的</p></div>
+        </div>
+        <div class="grid-2" style="margin-top:14px">
+          <div class="panel table-wrap"><h3>重建狀態</h3><table><tbody>${Object.entries(s.status_counts).map(([k, n]) => `<tr><td>${statusName[k] || k}</td><td class="n">${int(n)}</td></tr>`).join("")}</tbody></table></div>
+          <div class="panel table-wrap"><h3>各季跑者紀錄次數</h3><table><thead><tr><th>賽季</th><th class="r">SB</th><th class="r">CS</th><th class="r">CS_E</th><th class="r">PO</th><th class="r">成功率</th></tr></thead>
+            <tbody>${Object.entries(s.records_by_season).map(([y, r]) => `<tr><td>${y}</td><td class="n">${int(r.SB)}</td><td class="n">${int(r.CS)}</td><td class="n">${int(r.CS_E)}</td><td class="n">${int(r.PO)}</td><td class="n">${pct(r.SB / (r.SB + r.CS + r.CS_E))}</td></tr>`).join("")}</tbody></table>
+            <p class="small muted">SB 盜壘成功、CS 盜壘失敗、CS_E 失敗但因失誤上壘、PO 牽制出局。</p></div>
+        </div>
+      </section>
+
+      <section class="block" id="calc">
+        <h2>損益兩平計算機</h2>
+        <p class="lede">任選起點、成功後與失敗後的局面，算出這個選擇至少要多高的成功率，預期得分才不低於什麼都不做。</p>
+        <div class="presets">
+          <button type="button" data-preset="0,1,0,2,0,1,0">盜二壘（0 出局）</button>
+          <button type="button" data-preset="1,1,1,2,0,2,0">盜二壘（1 出局）</button>
+          <button type="button" data-preset="1,2,1,4,0,2,0">盜三壘（1 出局）</button>
+          <button type="button" data-preset="2,4,2,0,1,3,0">盜本壘（2 出局）</button>
+          <button type="button" data-preset="0,3,0,6,0,2,2">雙盜壘（一二壘、0 出局；失敗以前導跑者出局計）</button>
+        </div>
+        <div class="calc" id="calc-form"></div>
+        <div class="calc-out" id="calc-out"></div>
+      </section>
+      ${footer()}`;
+    const re = {}; t.cells.forEach((cc) => (re[`${cc.outs}-${cc.bases}`] = cc.RE));
+    renderCalc(re);
+    main.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
+      const [o, bb, so, sb, sr, fo, fb] = b.dataset.preset.split(",").map(Number);
+      S.calc = { o, b: bb, so, sb, sr, fo, fb };
+      if (b.dataset.preset === "0,3,0,6,0,2,2") S.calc = { o: 0, b: 3, so: 0, sb: 6, sr: 0, fo: 1, fb: 2 };
+      renderCalc(re);
+    }));
+  }
+
+  function renderCalc(re) {
+    const C = S.calc;
+    const outsSel = (key, max) => `<select data-c="${key}">${Array.from({ length: max + 1 }, (_, i) => `<option value="${i}" ${C[key] === i ? "selected" : ""}>${i === 3 ? "3（半局結束）" : i + " 出局"}</option>`).join("")}</select>`;
+    const basesSel = (key) => `<select data-c="${key}">${BASES.map((l, i) => `<option value="${i}" ${C[key] === i ? "selected" : ""}>${i}｜${l}</option>`).join("")}</select>`;
+    $("#calc-form").innerHTML = `
+      <fieldset><legend>起點（不做任何事）</legend><label>出局數${outsSel("o", 2)}</label><label>壘況${basesSel("b")}</label></fieldset>
+      <fieldset><legend>成功後</legend><label>出局數${outsSel("so", 3)}</label><label>壘況${basesSel("sb")}</label>
+        <label>這一球得分<select data-c="sr">${[0, 1, 2, 3].map((r) => `<option value="${r}" ${C.sr === r ? "selected" : ""}>${r} 分</option>`).join("")}</select></label></fieldset>
+      <fieldset><legend>失敗後</legend><label>出局數${outsSel("fo", 3)}</label><label>壘況${basesSel("fb")}</label></fieldset>`;
+    $("#calc-form").querySelectorAll("select").forEach((sel) => sel.addEventListener("change", () => { S.calc[sel.dataset.c] = +sel.value; renderCalc(re); }));
+    const val = (o, b) => (o >= 3 ? 0 : re[`${o}-${b}`]);
+    const v0 = val(C.o, C.b), vs = val(C.so, C.sb) + C.sr, vf = val(C.fo, C.fb);
+    let out;
+    if (vs === vf) out = `<p class="error">成功與失敗的局面價值相同，無法計算門檻。</p>`;
+    else {
+      const p = (v0 - vf) / (vs - vf);
+      const msg = p <= 0 ? "就算一定失敗也不吃虧（失敗後局面不比起點差）" : p >= 1 ? "就算一定成功，預期得分也不會比起點高" : `成功率至少 ${pct(p)} 才划算`;
+      out = `<div><div class="big">${p > 0 && p < 1 ? pct(p) : "—"}</div><div class="muted small">${msg}</div></div>
+        <div class="facts"><div class="fact"><span class="v num">${f3(v0)}</span><span class="k">起點 RE</span></div>
+        <div class="fact"><span class="v num">${f3(vs)}</span><span class="k">成功後（含得分）</span></div>
+        <div class="fact"><span class="v num">${f3(vf)}</span><span class="k">失敗後</span></div></div>`;
+    }
+    $("#calc-out").innerHTML = out;
+  }
+
+  // ---------------- Bunt view ----------------
+  async function renderBunt() {
+    const main = $("#main");
+    let rows;
+    try { rows = await get("/api/bunts"); } catch (e) { main.innerHTML = errorBox(e); return; }
+    const shown = rows.filter((r) => r.n_bunt >= 30 && r.diff != null).sort((a, b) => a.outs - b.outs || a.bases - b.bases);
+    const lim = Math.max(...shown.map((r) => Math.abs(r.diff) + 1.96 * r.se_diff));
+    const xm = Math.ceil(lim * 10) / 10;
+    const W = 760, L = 200, R = 110, rowH = 40, top = 26, H = top + shown.length * rowH + 26;
+    const X = (v) => L + ((v + xm) / (2 * xm)) * (W - L - R);
+    let svg = `<svg class="tactic-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="各局面觸擊代碼組與其他打席的得分差">`;
+    for (let t = -xm; t <= xm + 1e-9; t += xm / 2) svg += `<line x1="${X(t)}" x2="${X(t)}" y1="${top - 8}" y2="${H - 22}" stroke="var(--line)"/><text x="${X(t)}" y="${H - 5}" text-anchor="middle">${t > 0 ? "+" : ""}${t.toFixed(2)}</text>`;
+    svg += `<line x1="${X(0)}" x2="${X(0)}" y1="${top - 14}" y2="${H - 22}" stroke="var(--ink)" stroke-width="1.5"/><text x="${X(0)}" y="${top - 16}" text-anchor="middle">沒有差異</text>`;
+    shown.forEach((r, i) => {
+      const cy = top + i * rowH + rowH / 2;
+      const lo = r.diff - 1.96 * r.se_diff, hi = r.diff + 1.96 * r.se_diff;
+      const col = hi < 0 ? "var(--slate)" : lo > 0 ? "var(--orange)" : "var(--navy)";
+      svg += `<text class="row-name" x="0" y="${cy + 5}" style="font-size:14px">${r.state}</text>
+        <g data-tip="${r.state}<br>有觸擊代碼 ${int(r.n_bunt)} 筆，平均 ${f3(r.mean_bunt)}<br>其他 ${int(r.n_other)} 筆，平均 ${f3(r.mean_other)}<br>差 <b>${sgn(r.diff)}</b>（95% ${sgn(lo)} 到 ${sgn(hi)}）">
+          <line x1="${X(lo)}" x2="${X(hi)}" y1="${cy}" y2="${cy}" stroke="${col}" stroke-width="2.5"/>
+          <circle cx="${X(r.diff)}" cy="${cy}" r="6" fill="${col}"/>
+          <rect x="${X(lo) - 4}" y="${cy - 12}" width="${X(hi) - X(lo) + 8}" height="24" fill="transparent"/></g>
+        <text class="val" x="${W - R + 14}" y="${cy + 6}">${sgn(r.diff)}</text>`;
+    });
+    svg += `</svg>`;
+    main.innerHTML = `
+      <h1>短打：有觸擊代碼的打席，得分是多是少？</h1>
+      <p class="lede">每個局面比較「有觸擊代碼」與其他打席，從打席開始算起的平均剩餘得分差。只列出觸擊樣本至少 30 筆的局面。這是歷史描述：會被安排短打的打者、比分與局數本來就不同，所以差距不等於短打的效果。</p>
+      <div class="legend"><span><i style="width:10px;height:10px;border-radius:50%;background:var(--slate)"></i>區間全在 0 以下</span><span><i style="width:10px;height:10px;border-radius:50%;background:var(--navy)"></i>區間跨過 0</span><span><i style="width:10px;height:10px;border-radius:50%;background:var(--orange)"></i>區間全在 0 以上</span></div>
+      <div class="panel">${svg}</div>
+      <section class="block"><h2>24 格完整數字</h2>
+      <div class="panel table-wrap"><table><thead><tr><th>局面</th><th class="r">觸擊比例</th><th class="r">觸擊 n</th><th class="r">觸擊平均</th><th class="r">其他 n</th><th class="r">其他平均</th><th class="r">差</th><th class="r">標準誤數</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td>${miniDiamond(r.bases)} ${r.state}</td><td class="n">${pct(r.bunt_rate)}</td><td class="n">${int(r.n_bunt)}</td><td class="n">${f3(r.mean_bunt)}</td>
+        <td class="n">${int(r.n_other)}</td><td class="n">${f3(r.mean_other)}</td><td class="n">${sgn(r.diff)}</td><td class="n">${r.z == null ? "—" : Math.abs(r.z).toFixed(1)}${r.n_bunt < 30 ? ` <span class="tag warn">樣本少</span>` : ""}</td></tr>`).join("")}</tbody></table></div></section>
+      ${footer()}`;
+  }
+
+  // ---------------- Data & method view ----------------
+  async function renderData() {
+    const main = $("#main");
+    let m, q;
+    try { [m, q] = await Promise.all([get("/api/meta"), get("/api/quality")]); } catch (e) { main.innerHTML = errorBox(e); return; }
+    const maxV = Math.max(...m.funnel.map((f) => Math.abs(f.value)).filter((v) => v > 2000));
+    const funnel = m.funnel.map((f, i) => {
+      const minus = f.value < 0;
+      const w = minus ? Math.max(0.6, (Math.abs(f.value) / maxV) * 100 * 20) : (f.value / maxV) * 100;
+      const cls = minus ? "minus" : i === m.funnel.length - 1 ? "total" : "";
+      return `<div class="fstep ${cls}"><span>${esc(f.label)}</span><div class="bar" style="width:${Math.min(100, w)}%"></div><span class="v">${minus ? "−" : ""}${int(Math.abs(f.value))} <span class="small muted" style="font-family:var(--text);font-weight:400">${f.unit}</span></span></div>`;
+    }).join("");
+    const sc = q.source_comparison;
+    const W = 760, H = 120, x0 = 0.78, x1 = 1.0, X = (r) => 20 + ((r - x0) / (x1 - x0)) * (W - 40);
+    let svg = `<svg class="tactic-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="本專案 RE 與來源 RE 的比值">
+      <rect x="${X(0.85)}" y="14" width="${X(0.95) - X(0.85)}" height="64" fill="var(--bin-1)"/>
+      <text x="${X(0.9)}" y="12" text-anchor="middle">0.85–0.95</text>`;
+    [0.8, 0.85, 0.9, 0.95, 1.0].forEach((t) => (svg += `<line x1="${X(t)}" x2="${X(t)}" y1="80" y2="86" stroke="var(--muted)"/><text x="${X(t)}" y="102" text-anchor="middle">${t.toFixed(2)}</text>`));
+    sc.cells.forEach((c, i) => {
+      const y = 26 + (i % 6) * 9;
+      svg += `<circle cx="${X(c.ratio)}" cy="${y}" r="5.5" fill="var(--navy)" stroke="#fff" stroke-width="2" data-tip="${stateLabel(c.outs, c.bases)}<br>本專案 ${f3(c.RE)}｜來源 ${f3(c.src_RE)}<br>比值 <b>${c.ratio.toFixed(3)}</b>"/>`;
+    });
+    svg += `<line x1="${X(sc.weighted_ratio)}" x2="${X(sc.weighted_ratio)}" y1="14" y2="80" stroke="var(--orange)" stroke-width="2.5"/>
+      <text x="${X(sc.weighted_ratio) + 6}" y="76" style="fill:var(--orange);font-weight:700">加權 ${sc.weighted_ratio.toFixed(3)}</text></svg>`;
+    const statusTag = { "已驗證": "good", "觀察": "navy", "未驗證": "", "尚未建立": "warn" };
+    const rt = q.record_type_counts;
+    const rtName = { plate_appearance: "一般打席", baserunning_inning_end: "跑壘出局結束半局", tiebreak_runner_placeholder: "突破僵局占位", substitution_only: "純換人", game_ended_mid_pa: "比賽在打席中結束" };
+    main.innerHTML = `
+      <h1>資料從哪裡來、怎麼算</h1>
+      <p class="lede">${esc(m.source)}，${esc(m.scope)}：${Object.entries(m.games_by_season).map(([y, n]) => `${y} 年 ${n} 場`).join("、")}，共 ${int(m.n_games)} 場（主隊勝 ${m.game_outcomes.home_win}、客隊勝 ${m.game_outcomes.away_win}、和局 ${m.game_outcomes.tie}）。</p>
+      <section class="block"><h2>從 1,020 場比賽，逐步對帳到 ${int(m.n_valid_observations)} 筆有效觀察</h2>
+        <div class="panel funnel">${funnel}</div>
+        <p class="small muted">虛線框為排除量（按比例放大顯示）。只計入打滿三出局的半局；延長賽保留。</p></section>
+
+      <section class="block"><h2>資料流程</h2>
+        <div class="pipe">
+          <div><b>A. 匯入與品質檢查</b>逐場讀檔、建立 game_id、展開主客隊打席、標記特殊紀錄<br><code>data_processor.py</code></div>
+          <div><b>B. RE 引擎</b>重建半局、計算剩餘得分與 24 格 RE、各季表<br><code>re_engine.py</code></div>
+          <div><b>C. 情境與戰術</b>結果分布、狀態轉移、觸擊比較、盜壘重建、戰術比較<br><code>scenario.py・steals.py・tactics.py</code></div>
+          <div><b>D. API 與網站</b>FastAPI 端點與本網站<br><code>main.py・frontend/</code></div>
+        </div></section>
+
+      <section class="block"><h2>公式</h2>
+        <p>剩餘得分</p><div class="formula">Rᵢ = 半局最終得分 − 打席前已得分</div>
+        <p>得分期望值與標準誤</p><div class="formula">RE(o, b) = 平均 Rᵢ　　SE = s ÷ √n</div>
+        <p>壘況編碼</p><div class="formula">b = 1·一壘 + 2·二壘 + 4·三壘</div>
+        <p>損益兩平成功率</p><div class="formula">p* = (V原狀態 − V失敗) ÷ (V成功 − V失敗)</div>
+        <p class="small muted">半局最終得分優先取下一個半局第一個打席的打席前比分；全場最後半局才用最後一筆結束比分。標準誤假設觀察互相獨立，同半局打席彼此相關，實際不確定性可能更大。</p></section>
+
+      <section class="block"><h2>和來源 RE 欄位比對：24 格全部偏低，但幅度均勻</h2>
+        <p class="lede">本專案 ÷ 來源 RE（資料最後 90 天、樣本 ≥ 20）。${sc.cells_ratio_085_095} 格落在 0.85–0.95；各季比值 ${Object.entries(sc.by_season_ratio).map(([y, r]) => `${y}：${r.toFixed(3)}`).join("、")}，越晚的賽季差距越大。較像整體得分環境不同，而不像算法錯誤（推測，待驗證）。</p>
+        <div class="panel">${svg}</div></section>
+
+      <section class="block"><h2>假說登記表</h2>
+        <p class="lede">已驗證、觀察中、尚未建立，分開標示，不把推測寫成結論。</p>
+        <div class="panel">${q.hypotheses.map((h) => `<div class="hyp"><span class="id">${h.id}</span><div><h3>${esc(h.title)} <span class="tag ${statusTag[h.status] || ""}">${h.status}</span></h3>
+          <p>${esc(h.evidence)}</p><p class="small muted">下一步：${esc(h.next)}</p></div></div>`).join("")}</div></section>
+
+      <section class="block"><h2>紀錄型態</h2>
+        <div class="panel table-wrap"><table><thead><tr><th>型態</th><th>說明</th><th class="r">筆數</th></tr></thead><tbody>
+        ${Object.entries(rt).map(([k, n]) => `<tr><td>${rtName[k] || k}</td><td class="muted small">${k}</td><td class="n">${int(n)}</td></tr>`).join("")}</tbody></table>
+        <p class="small muted">讀檔錯誤 ${q.errors.length} 個、重複 game_id ${q.duplicates.length} 個；任一不為 0 時會阻止正式匯出。</p></div></section>
+
+      <section class="block"><h2>授權與引用</h2>
+        <p>資料來自 <a href="${m.source_url}" target="_blank" rel="noopener">Rebas 野球革命 Open Data</a>，授權為 ODC-By。對外展示衍生數據時請標示來源。部分資料為人工記錄，非球場儀器量測。</p></section>
+      ${footer()}`;
+  }
+
+  // ---------------- Shell ----------------
+  function footer() {
+    return `<footer class="foot">資料：Rebas 野球革命 Open Data（ODC-By）｜中華職棒 2023–2025 例行賽 1,020 場。本站呈現歷史統計與簡化模型，供教練與球迷參考，不替教練做決定。</footer>`;
+  }
+  function errorBox(e) {
+    return `<div class="error"><b>讀不到分析資料。</b><br>${esc(e.message)}<br><span class="small">請在專案資料夾執行 <code>python -m uvicorn main:app --app-dir src</code> 後，用 http://127.0.0.1:8000 開啟本頁。</span></div>`;
+  }
+  const route = () => (location.hash.replace(/^#\/?/, "") || "query").split("?")[0];
+  const VIEWS = { query: renderQuery, re: renderRE, steal: renderSteal, bunt: renderBunt, data: renderData };
+  function navigate() {
+    const r = VIEWS[route()] ? route() : "query";
+    document.querySelectorAll(".tabs a").forEach((a) => a.setAttribute("aria-current", a.getAttribute("href") === `#${r}` ? "page" : "false"));
+    const full = r !== "query";
+    $("#shell").classList.toggle("full", full);
+    $("#board").hidden = full;
+    if (!full) renderBoard();
+    $("#main").innerHTML = `<p class="loading">載入資料中…</p>`;
+    VIEWS[r]();
+    window.scrollTo(0, 0);
+  }
+  if (STATIC) { const pill = $("#mode-pill"); pill.hidden = false; pill.textContent = "靜態展示版"; }
+  window.addEventListener("hashchange", navigate);
+  navigate();
+})();

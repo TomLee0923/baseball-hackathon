@@ -1,0 +1,12 @@
+# Render Blueprint：在 Render 選 New → Blueprint，指向這個 GitHub repo 即可建立服務。
+# 免費方案：512 MB 記憶體；閒置 15 分鐘會休眠，下一個請求約需 1 分鐘喚醒。
+# 實測尖峰記憶體約 205 MB（24 格 × 情境／戰術 × 條件篩選全部跑過一輪）。
+services:
+  - type: web
+    name: tactical-decision-calculator
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m uvicorn main:app --app-dir src --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    autoDeploy: true
