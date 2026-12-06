@@ -97,6 +97,26 @@ def bunt_overview() -> list[dict]:
     return rows
 
 
+def wp_summary() -> dict | None:
+    path = PROCESSED_DIR / "wp_summary.json"
+    return _load("wp_summary.json") if path.exists() else None
+
+
+def h8_entry() -> dict:
+    s = wp_summary()
+    if not s:
+        return {"id": "H8", "status": "尚未建立", "title": "勝率模型",
+                "evidence": "尚未執行 wp_eval.py", "next": "python src/wp_eval.py"}
+    v = s["validation"]
+    o, d, rc = v["overall"], v["model_vs_source"], v["recalibration_check"]
+    return {"id": "H8", "status": "已建立", "title": "勝率模型（半局得分分布＋動態規劃）",
+            "evidence": (
+                f"以比賽為單位 5 折交叉驗證：Brier {o['model']['brier']:.4f}，來源 homeWE {o['source_homeWE']['brier']:.4f}，"
+                f"常數基準 {o['constant']['brier']:.4f}；模型 − homeWE = {d['brier_diff']:+.4f}（95% 區間 {d['ci_low']:+.4f} 到 {d['ci_high']:+.4f}）。"
+                f"校準斜率 {rc['slope_mean']:.2f}：領先方實際贏得比模型多，可能來自球隊強弱"),
+            "next": "加入球隊／先發投手強度；晚局牛棚效果；季後賽規則"}
+
+
 def hypotheses() -> list[dict]:
     res, st = re_summary(), steal_summary()
     sc = res["source_comparison"]
@@ -123,8 +143,7 @@ def hypotheses() -> list[dict]:
              f"{st['n_events']:,} 個盜壘相關事件中重建 {st['n_reconstructed']:,} 個（{st['reconstruction_rate']:.1%}）；"
              f"推論規則與可直接觀察的事件後局面一致率 {st['validation']['match_rate']:.1%}（n={st['validation']['n_checked']:,}）"),
          "next": "抽樣人工核對歧義事件；加入投捕與跑者條件"},
-        {"id": "H8", "status": "尚未建立", "title": "勝率模型",
-         "evidence": "需納入局數、分差、上下半局，並處理稀疏樣本與和局", "next": "以比賽為單位切分驗證，與 homeWE 交叉檢查"},
+        h8_entry(),
     ]
 
 

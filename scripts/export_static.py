@@ -1,7 +1,7 @@
 """把網站打包成單一 HTML（內嵌 24 種局面的分析結果），不需後端即可展示。
 
 用法：python scripts/export_static.py   → 產生 dist/戰術決策計算機_靜態版.html
-限制：靜態版沒有「條件篩選」（需要後端即時計算），其餘頁面完整。
+限制：靜態版沒有「條件篩選」與「查詢局面」的即時勝率（需要後端即時計算）；勝率頁的表格與驗證結果會內嵌。
 """
 import json
 import sys
@@ -23,6 +23,10 @@ def build() -> Path:
         "steals": c.get("/api/steals").json(),
         "bunts": c.get("/api/bunts").json(),
         "quality": c.get("/api/quality").json(),
+        "wpValidation": c.get("/api/wp-validation").json(),
+        "wpStealGrid": c.get("/api/wp-steal-grid").json(),
+        "wpTableTop": c.get("/api/wp-table", params={"half": "top"}).json(),
+        "wpTableBottom": c.get("/api/wp-table", params={"half": "bottom"}).json(),
         "scenario": {},
         "tactics": {},
     }

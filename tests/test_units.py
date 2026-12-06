@@ -148,3 +148,79 @@ def test_advance_and_steal_option():
     assert steal_option(3)["success_bases"] == 5
     assert steal_option(6)["runs"] == 1
     assert steal_option(0) is None and steal_option(7) is None
+
+
+# ---------- 勝率模型（合成得分分布） ----------
+import numpy as np  # noqa: E402
+
+import win_prob as wpm  # noqa: E402
+from wp_eval import fit_logistic  # noqa: E402
+
+
+def _const_dists(p_score: float, tiebreak_p: float | None = None) -> dict:
+    """每個局面都「得 1 分機率 p_score、否則 0 分」的合成分布。"""
+    d = {}
+    for side in ("away", "home", "all"):
+        for o in range(3):
+            for b in range(8):
+                p = tiebreak_p if (tiebreak_p is not None and (o, b) == (0, 2)) else p_score
+                arr = np.zeros(wpm.R_MAX + 1)
+                arr[0], arr[1] = 1 - p, p
+                d[(side, o, b)] = arr
+    return d
+
+
+def test_wp_never_scoring_goes_to_tie():
+    m = wpm.WinProbModel(_const_dists(0.0), wpm.Rules(tiebreak_from=None))
+    assert m.start(1, wpm.TOP, 0) == (0.0, 1.0)
+    assert m.start(5, wpm.TOP, 2) == (1.0, 0.0)  # 主隊領先 2、之後都不得分 → 主勝
+
+
+def test_wp_rules_end_of_game():
+    m = wpm.WinProbModel(_const_dists(0.3), wpm.Rules(tiebreak_from=None))
+    assert m.after_half(9, wpm.TOP, 1) == (1.0, 0.0)       # 9 局上結束主隊領先：不打下半
+    assert m.after_half(9, wpm.BOTTOM, -1) == (0.0, 0.0)   # 9 局下結束仍落後：客勝
+    assert m.after_half(12, wpm.BOTTOM, 0) == (0.0, 1.0)   # 12 局同分：和局
+    assert m.after_play(9, wpm.BOTTOM, 1, 0, 0, runs=1) == (1.0, 0.0)  # 再見
+
+
+def test_wp_bottom_ninth_tied_closed_form():
+    p = 0.3
+    m = wpm.WinProbModel(_const_dists(p), wpm.Rules(tiebreak_from=None, max_inning=9))
+    w, t = m.start(9, wpm.BOTTOM, 0)
+    assert w == pytest.approx(p) and t == pytest.approx(1 - p)
+
+
+def test_wp_symmetry_and_monotonic():
+    m = wpm.WinProbModel(_const_dists(0.25), wpm.Rules(tiebreak_from=None))
+    w, t = m.start(1, wpm.TOP, 0)
+    assert 0 < t < 1 and w + t <= 1
+    vals = [sum(m.start(6, wpm.TOP, d)[k] * c for k, c in ((0, 1), (1, 0.5))) for d in range(-3, 4)]
+    assert all(a < b for a, b in zip(vals, vals[1:]))
+
+
+def test_wp_tiebreak_reduces_ties():
+    no_tb = wpm.WinProbModel(_const_dists(0.2), wpm.Rules(tiebreak_from=None))
+    tb = wpm.WinProbModel(_const_dists(0.2, tiebreak_p=0.6), wpm.Rules(tiebreak_from=10))
+    assert tb.start(10, wpm.TOP, 0)[1] < no_tb.start(10, wpm.TOP, 0)[1]
+    assert tb.start_state(10) == (0, 2) and tb.start_state(9) == (0, 0)
+
+
+def test_run_distributions_shrinkage():
+    rows = []
+    for o in range(3):
+        for b in range(8):
+            rows += [{"team_side": "away", "outs": o, "bases": b, "runs_remaining": 0}] * 50
+            rows += [{"team_side": "home", "outs": o, "bases": b, "runs_remaining": 1}] * 50
+    d = wpm.run_distributions(pd.DataFrame(rows), shrink=50)
+    assert d[("all", 0, 0)][:2] == pytest.approx([0.5, 0.5])
+    assert d[("away", 0, 0)][0] == pytest.approx(0.75)  # (50 + 50×0.5) / 100
+    assert all(abs(v.sum() - 1) < 1e-9 for v in d.values())
+
+
+def test_fit_logistic_recovers_params():
+    rng = np.random.default_rng(0)
+    z = rng.normal(size=20000)
+    y = (rng.random(20000) < 1 / (1 + np.exp(-(1.3 * z + 0.2)))).astype(float)
+    a, b = fit_logistic(z, y)
+    assert a == pytest.approx(1.3, abs=0.06) and b == pytest.approx(0.2, abs=0.05)

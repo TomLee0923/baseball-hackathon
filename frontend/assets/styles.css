@@ -238,7 +238,7 @@ tbody tr:hover { background: #f8f9fb; }
 .hyp p { margin: 2px 0; font-size: 14px; }
 
 /* ---------- Pipeline (real sequence A–D) ---------- */
-.pipe { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; counter-reset: s; }
+.pipe { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; counter-reset: s; }
 .pipe div { background: #fff; border: 1px solid var(--line); border-top: 3px solid var(--navy); padding: 12px 14px; font-size: 13.5px; }
 .pipe b { display: block; font-size: 14.5px; margin-bottom: 4px; }
 .pipe code { font-size: 12px; color: var(--slate); }
@@ -271,13 +271,45 @@ tbody tr:hover { background: #f8f9fb; }
 
 footer.foot { font-size: 12.5px; color: var(--muted); margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--line); }
 
+/* ---------- Win probability ---------- */
+.half-row { display: grid; gap: 6px; font-size: 13.5px; color: #dfe5ee; }
+.seg-dark { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--navy-3); border-radius: var(--r-sm); overflow: hidden; }
+.seg-dark button { border: 0; background: transparent; color: #dfe5ee; padding: 6px 10px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+.seg-dark button[aria-pressed="true"] { background: var(--orange); color: #fff; }
+.switch.tb { font-size: 12.5px; color: #aab6c9; }
+.wp-answer { display: grid; grid-template-columns: auto 1fr; gap: 8px 34px; align-items: center; margin-bottom: 6px; }
+.wp-answer .big { font: 600 84px/0.9 var(--num); color: var(--orange); }
+.wp-answer .big small { font-size: 26px; color: var(--navy); margin-left: 6px; }
+.wpbar { display: flex; height: 22px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.wpbar span { display: block; height: 100%; }
+.wpbar .w, .wpbar-key i.w { background: var(--orange); }
+.wpbar .t, .wpbar-key i.t { background: var(--bin-2); }
+.wpbar .l, .wpbar-key i.l { background: var(--navy); }
+.wpbar-key { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--muted); margin-top: 8px; }
+.wpbar-key i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -1px; margin-right: 6px; }
+.wp-cards { grid-template-columns: repeat(2, 1fr); }
+.wp-heat { font-size: 13px; }
+.wp-heat th, .wp-heat td { padding: 2px; text-align: center; border-bottom: 0; }
+.wp-heat td:first-child, .wp-heat th:first-child { text-align: left; padding-right: 10px; white-space: nowrap; }
+.wp-heat td.na { color: var(--muted); }
+.wpcell { width: 100%; min-width: 40px; border: 0; border-radius: 3px; padding: 7px 0; font: 600 17px var(--num); color: var(--ink); cursor: pointer; }
+.wpcell.dark { color: #fff; }
+.wpcell:hover { box-shadow: inset 0 0 0 2px var(--orange); }
+.wp-grid td.lower { background: var(--orange-soft); color: #8a3a12; }
+.wp-grid td.higher { background: var(--bin-1); }
+.wp-grid td.na { color: var(--muted); text-align: right; }
+.wp-grid tr.grp td { background: #f8f9fb; font-size: 13px; padding-top: 12px; }
+svg.cal { width: 100%; max-width: 340px; display: block; margin: 6px auto; }
+svg.cal text { font-size: 11px; fill: var(--muted); }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 960px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
   .board { position: static; height: auto; }
   .diamond { max-width: 230px; }
   .main { padding: 24px 18px 48px; }
-  .tactic-cards, .grid-3, .grid-2, .calc, .pipe { grid-template-columns: 1fr; }
+  .tactic-cards, .grid-3, .grid-2, .calc, .pipe, .wp-cards { grid-template-columns: 1fr; }
+  .wp-answer { grid-template-columns: 1fr; }
   .answer { grid-template-columns: 1fr; }
   .answer .big { font-size: 84px; }
   .heat { grid-template-columns: 96px repeat(3, 1fr); }

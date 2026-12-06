@@ -108,3 +108,47 @@ def test_quality_and_bunts(client):
 def test_legacy_endpoints(client):
     assert client.get("/re-table").status_code == 200
     assert client.post("/scenario", json={}).status_code == 200
+
+
+# ---------- 勝率模型 ----------
+def test_win_prob_basic(client):
+    r = client.post("/api/win-prob", json={"inning": 9, "half": "bottom", "score_diff": 0, "outs": 0}).json()
+    b = r["win_prob"]["batting"]
+    assert b["win"] + b["tie"] + b["loss"] == pytest.approx(1, abs=1e-3)
+    assert 0.55 < b["win"] < 0.7  # 9 局下同分、主隊進攻
+    assert r["description"].startswith("第 9 局下半")
+
+
+def test_win_prob_monotonic_in_score(client):
+    vals = [client.post("/api/win-prob", json={"inning": 7, "half": "top", "score_diff": d, "outs": 1}).json()["baseline"]["W"]
+            for d in range(-3, 4)]
+    assert all(a < b for a, b in zip(vals, vals[1:]))
+
+
+def test_win_prob_game_over_rejected(client):
+    assert client.post("/api/win-prob", json={"inning": 9, "half": "bottom", "score_diff": 1}).status_code == 422
+    assert client.post("/api/win-prob", json={"inning": 13}).status_code == 422
+
+
+def test_steal_breakeven_lower_late_and_close(client):
+    r = client.post("/api/win-prob", json={"inning": 9, "half": "bottom", "score_diff": 0, "outs": 0, "runner_on_first": True}).json()
+    steal = [o for o in r["options"] if o["key"] == "steal"][0]["model"]
+    assert steal["p_star_re"] == pytest.approx(0.678, abs=1e-3)
+    assert steal["p_star_wp"] < steal["p_star_re"] - 0.05
+
+
+def test_wp_table_and_grid(client):
+    t = client.get("/api/wp-table", params={"half": "top"}).json()
+    assert len(t["rows"]) == 12 and len(t["diffs"]) == 11
+    g = client.get("/api/wp-steal-grid").json()
+    assert len(g["rows"]) == 18
+
+
+def test_wp_validation(client):
+    v = client.get("/api/wp-validation").json()["validation"]
+    o = v["overall"]
+    assert o["model"]["brier"] < o["constant"]["brier"]
+    assert o["model"]["n"] == o["source_homeWE"]["n"] > 70000
+    assert v["model_vs_source"]["ci_high"] < 0  # 交叉驗證下模型比 homeWE 準
+    q = client.get("/api/quality").json()
+    assert [h for h in q["hypotheses"] if h["id"] == "H8"][0]["status"] == "已建立"

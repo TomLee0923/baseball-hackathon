@@ -19,6 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import insights  # noqa: E402
 import scenario as sc  # noqa: E402
 import tactics  # noqa: E402
+import win_prob as wp  # noqa: E402
+import wp_tactics  # noqa: E402
 from common import FRONTEND_DIR, bases_code, state_label  # noqa: E402
 
 app = FastAPI(
@@ -43,6 +45,8 @@ class FilterInput(BaseModel):
 class ScenarioRequest(BaseModel):
     inning: int = Field(8, ge=1, le=20, description="局數（目前只用於描述與選用的條件篩選）")
     score_diff: int = Field(-1, ge=-30, le=30, description="我方得分 − 對手得分；負值代表落後")
+    half: str = Field("top", pattern="^(top|bottom)$", description="top = 上半（我方是客隊）、bottom = 下半（我方是主隊）；勝率模型使用")
+    tiebreak: bool = Field(True, description="是否採第 10 局起突破僵局（2024 年起規則）；勝率模型使用")
     outs: int = Field(0, ge=0, le=2)
     runner_on_first: bool = True
     runner_on_second: bool = False
@@ -56,7 +60,13 @@ class ScenarioRequest(BaseModel):
             raise ValueError("inning_min 不可大於 inning_max")
         if f and f.diff_min is not None and f.diff_max is not None and f.diff_min > f.diff_max:
             raise ValueError("diff_min 不可大於 diff_max")
+        if self.inning > 12:
+            raise ValueError("中職例行賽最多 12 局")
         return self
+
+    @property
+    def half_code(self) -> int:
+        return wp.TOP if self.half == "top" else wp.BOTTOM
 
     @property
     def bases(self) -> int:
@@ -69,9 +79,10 @@ def context(req: ScenarioRequest) -> dict:
     return {
         "inning": req.inning,
         "score_diff": diff,
-        "description": f"第 {req.inning} 局・{diff_txt}・{state_label(req.outs, req.bases)}",
+        "description": f"第 {req.inning} 局{wp.HALF_LABEL[req.half_code]}・{diff_txt}・{state_label(req.outs, req.bases)}",
+        "half": req.half,
         "used_in_calculation": False,
-        "note": "局數與分差不參與 RE 主值計算；勾選「條件篩選」時只用於描述性子集合。",
+        "note": "局數與分差不參與 RE 主值計算（只用於勝率模型）；勾選「條件篩選」時另外用於描述性子集合。",
     }
 
 
@@ -94,7 +105,7 @@ def interpretation(res: dict) -> list[str]:
 
 
 CAVEATS = [
-    "RE 是半局平均得分，不是勝率；勝率模型尚未建立。",
+    "RE 是半局平均得分，不是勝率；勝率請看「勝率」區塊（另一個模型，假設兩隊都是聯盟平均）。",
     "標準誤假設觀察互相獨立；同半局打席彼此相關，實際不確定性可能更大。",
     "觸擊代碼只代表記錄到觸擊動作，不代表戰術意圖或成功。",
     "資料為 2023–2025 中職例行賽，不含季後賽；跨年度賽制略有差異。",
@@ -143,6 +154,46 @@ def api_tactics(req: ScenarioRequest):
     res = dict(tactics.compare(req.outs, req.bases, f) if f and f.active else _tactics_cached(req.outs, req.bases))
     res["context"] = context(req)
     return res
+
+
+@lru_cache(maxsize=2048)
+def _wp_cached(inning: int, half: int, outs: int, bases: int, diff: int, tiebreak: bool) -> dict:
+    return wp_tactics.compare(inning, half, outs, bases, diff, tiebreak)
+
+
+@app.post("/api/win-prob", tags=["勝率"], summary="輸入局數、上下半局、分差與局面，回傳勝／和／敗機率與戰術的勝率損益兩平")
+def api_win_prob(req: ScenarioRequest):
+    if req.half_code == wp.BOTTOM and req.inning >= 9 and req.score_diff > 0:
+        raise HTTPException(422, "第 9 局起下半局主隊已領先，比賽已經結束")
+    res = dict(_wp_cached(req.inning, req.half_code, req.outs, req.bases, req.score_diff, req.tiebreak))
+    res["description"] = context(req)["description"]
+    return res
+
+
+@app.get("/api/wp-table", tags=["勝率"], summary="指定局面下，各局數 × 分差的攻擊方勝率")
+def api_wp_table(half: str = Query("top", pattern="^(top|bottom)$"), outs: int = Query(0, ge=0, le=2),
+                 bases: int = Query(0, ge=0, le=7), tiebreak: bool = True):
+    return _wp_table_cached(half, outs, bases, tiebreak)
+
+
+@lru_cache(maxsize=96)
+def _wp_table_cached(half: str, outs: int, bases: int, tiebreak: bool) -> dict:
+    return wp.wp_grid(wp.TOP if half == "top" else wp.BOTTOM, outs, bases, tiebreak=tiebreak)
+
+
+@app.get("/api/wp-steal-grid", tags=["勝率"], summary="一壘有人盜二壘：晚局各比分的勝率損益兩平 vs RE 損益兩平")
+def api_wp_steal_grid():
+    return _steal_grid_cached()
+
+
+@lru_cache(maxsize=1)
+def _steal_grid_cached() -> dict:
+    return wp_tactics.steal_breakeven_grid()
+
+
+@app.get("/api/wp-validation", tags=["勝率"], summary="勝率模型的方法、交叉驗證、校準與和局檢查")
+def api_wp_validation():
+    return insights.wp_summary()
 
 
 @app.get("/api/breakeven", tags=["戰術比較"], summary="任意狀態轉移的損益兩平成功率")

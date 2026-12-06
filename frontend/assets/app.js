@@ -4,7 +4,8 @@
 
   // ---------------- State ----------------
   const S = {
-    outs: 0, r1: true, r2: false, r3: false, inning: 8, diff: -1,
+    outs: 0, r1: true, r2: false, r3: false, inning: 8, diff: -1, half: "top", tiebreak: true,
+    wpHalf: "bottom",
     filterOn: false, f: { inningMin: "", inningMax: "", diffMin: "", diffMax: "", seasons: [] },
     reSeason: "all",
     calc: { o: 0, b: 1, so: 0, sb: 2, sr: 0, fo: 1, fb: 0 },
@@ -29,6 +30,9 @@
   const sgn = (x, d = 3) => (x == null ? "—" : (x > 0 ? "+" : x < 0 ? "−" : "±") + Math.abs(x).toFixed(d));
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const diffText = (d) => (d === 0 ? "同分" : d > 0 ? `領先 ${d} 分` : `落後 ${-d} 分`);
+  const halfText = (h) => (h === "top" ? "上半" : "下半");
+  const pp = (x, d = 1) => (x == null ? "—" : (x > 0 ? "+" : x < 0 ? "−" : "±") + Math.abs(x * 100).toFixed(d) + " 個百分點");
+  const gameOver = () => S.half === "bottom" && S.inning >= 9 && S.diff > 0;
   const noteTag = (n) => (n ? `<span class="tag warn">${esc(n)}</span>` : "");
   const $ = (sel) => document.querySelector(sel);
 
@@ -38,7 +42,12 @@
     if (memo.has(path)) return memo.get(path);
     let p;
     if (STATIC) {
-      const key = { "/api/meta": "meta", "/api/re-table": "reTable", "/api/steals": "steals", "/api/bunts": "bunts", "/api/quality": "quality" }[path];
+      const key = {
+        "/api/meta": "meta", "/api/re-table": "reTable", "/api/steals": "steals", "/api/bunts": "bunts", "/api/quality": "quality",
+        "/api/wp-validation": "wpValidation", "/api/wp-steal-grid": "wpStealGrid",
+        "/api/wp-table?half=top": "wpTableTop", "/api/wp-table?half=bottom": "wpTableBottom",
+      }[path];
+      if (!key || STATIC[key] == null) return Promise.reject(new Error("靜態展示版沒有這項資料"));
       p = Promise.resolve(STATIC[key]);
     } else {
       p = fetch(path).then((r) => { if (!r.ok) throw new Error(`${path} 回應 ${r.status}`); return r.json(); });
@@ -48,7 +57,7 @@
     return p;
   }
   function requestBody() {
-    const body = { inning: S.inning, score_diff: S.diff, outs: S.outs, runner_on_first: S.r1, runner_on_second: S.r2, runner_on_third: S.r3 };
+    const body = { inning: S.inning, score_diff: S.diff, half: S.half, tiebreak: S.tiebreak, outs: S.outs, runner_on_first: S.r1, runner_on_second: S.r2, runner_on_third: S.r3 };
     if (S.filterOn && !STATIC) {
       const n = (v) => (v === "" || v == null ? null : Number(v));
       body.filters = { inning_min: n(S.f.inningMin), inning_max: n(S.f.inningMax), diff_min: n(S.f.diffMin), diff_max: n(S.f.diffMax), seasons: S.f.seasons };
@@ -135,9 +144,12 @@
       <div class="ctx">
         <div class="stepper"><label id="lab-inn">局數</label>
           <div class="ctrl" role="group" aria-labelledby="lab-inn"><button type="button" data-step="inning" data-d="-1" aria-label="局數減一">−</button><output>${S.inning}</output><button type="button" data-step="inning" data-d="1" aria-label="局數加一">＋</button></div></div>
+        <div class="half-row"><span id="lab-half">我方進攻</span>
+          <div class="seg-dark" role="group" aria-labelledby="lab-half"><button type="button" data-half="top" aria-pressed="${S.half === "top"}">上半・客隊</button><button type="button" data-half="bottom" aria-pressed="${S.half === "bottom"}">下半・主隊</button></div></div>
         <div class="stepper"><label id="lab-diff">我方分差</label>
           <div class="ctrl" role="group" aria-labelledby="lab-diff"><button type="button" data-step="diff" data-d="-1" aria-label="分差減一">−</button><output>${S.diff > 0 ? "+" : ""}${S.diff}</output><button type="button" data-step="diff" data-d="1" aria-label="分差加一">＋</button></div></div>
-        <p class="ctx-note">${diffText(S.diff)}。局數與分差只用來描述情境，不改變得分期望值主值。</p>
+        <label class="switch tb"><input type="checkbox" id="tb-on" ${S.tiebreak ? "checked" : ""}><span>第 10 局起突破僵局（無人出局、二壘有人；2024 年起規則）</span></label>
+        <p class="ctx-note">${diffText(S.diff)}。局數、上下半局與分差用來算勝率，不改變得分期望值。${gameOver() ? `<br><span style="color:#f1b48f">第 9 局起下半局主隊已領先，比賽已經結束。</span>` : ""}</p>
       </div>
       <div class="filters">
         <label class="switch"><input type="checkbox" id="f-on" ${S.filterOn ? "checked" : ""} ${fd}>
@@ -172,11 +184,13 @@
     const st = e.target.closest("[data-step]");
     if (st) {
       const d = +st.dataset.d;
-      if (st.dataset.step === "inning") S.inning = Math.min(20, Math.max(1, S.inning + d));
+      if (st.dataset.step === "inning") S.inning = Math.min(12, Math.max(1, S.inning + d));
       else S.diff = Math.min(30, Math.max(-30, S.diff + d));
       changed();
       return;
     }
+    const hb = e.target.closest("[data-half]");
+    if (hb) { S.half = hb.dataset.half; changed(); return; }
     if (e.target.id === "f-near") {
       S.f.inningMin = Math.max(1, S.inning - 1); S.f.inningMax = Math.min(20, S.inning + 1);
       S.f.diffMin = S.diff - 1; S.f.diffMax = S.diff + 1; changed();
@@ -188,6 +202,7 @@
   });
   $("#board").addEventListener("change", (e) => {
     if (e.target.id === "f-on") { S.filterOn = e.target.checked; changed(); return; }
+    if (e.target.id === "tb-on") { S.tiebreak = e.target.checked; changed(); return; }
     if (e.target.dataset.f) { S.f[e.target.dataset.f] = e.target.value; changed(false); return; }
     if (e.target.dataset.season) {
       const y = +e.target.dataset.season;
@@ -207,9 +222,12 @@
     const token = ++queryToken;
     const main = $("#main");
     const body = requestBody();
-    let sc, tc;
+    let sc, tc, wpr;
+    const wpReq = STATIC ? Promise.resolve({ static: true })
+      : gameOver() ? Promise.resolve({ error: "第 9 局起下半局主隊已領先，比賽已經結束，沒有勝率可算。" })
+      : post("/api/win-prob", body).catch((err) => ({ error: err.message }));
     try {
-      [sc, tc] = await Promise.all([post("/api/scenario", body), post("/api/tactics", body)]);
+      [sc, tc, wpr] = await Promise.all([post("/api/scenario", body), post("/api/tactics", body), wpReq]);
     } catch (err) {
       if (token === queryToken) main.innerHTML = errorBox(err);
       return;
@@ -220,7 +238,7 @@
     const base = tc.baseline;
     const seasons = Object.entries(re.by_season || {});
     main.innerHTML = `
-      <p class="context-line">第 ${S.inning} 局・${diffText(S.diff)}・<b>${stateLabel(o, b)}</b></p>
+      <p class="context-line">第 ${S.inning} 局${halfText(S.half)}・${diffText(S.diff)}・<b>${stateLabel(o, b)}</b></p>
       <h1>${stateTitle(o, b)}，這半局平均還能得 ${f2(re.mean)} 分</h1>
       <div class="answer">
         <div class="big num" aria-label="得分期望值 ${f3(re.mean)} 分">${f3(re.mean)}<small>分</small></div>
@@ -232,6 +250,7 @@
         </div>
         <p class="answer-note">這不是「${Math.round(re.mean * 100)}% 機率得分」，也不是每次都會得到 ${f2(re.mean)} 分。${re.note ? "（" + re.note + "）" : ""}</p>
       </div>
+      ${wpBlock(wpr)}
       ${sc.filtered ? filteredBlock(sc.filtered) : ""}
       ${tacticsBlock(tc, sc)}
       ${outcomesBlock(sc)}
@@ -243,6 +262,82 @@
         <div class="callout neutral small">${(sc.caveats || []).map(esc).join("<br>")}</div>
       </section>
       ${footer()}`;
+  }
+
+  // ----- win probability (query view) -----
+  function wpBlock(w) {
+    if (w.static) {
+      return `<section class="block"><h2>勝率</h2><div class="callout neutral">勝率會依局數、上下半局、分差即時計算，需要後端；靜態展示版不提供。各局數與比分的勝率表請看「勝率」頁。</div></section>`;
+    }
+    if (w.error) return `<section class="block"><h2>勝率</h2><div class="callout neutral">${esc(w.error)}</div></section>`;
+    const b = w.win_prob.batting;
+    const W0 = w.baseline.W;
+    const bar = `<div class="wpbar" role="img" aria-label="勝 ${pct(b.win, 0)}、和 ${pct(b.tie, 1)}、敗 ${pct(b.loss, 0)}">
+        <span class="w" style="width:${b.win * 100}%"></span><span class="t" style="width:${b.tie * 100}%"></span><span class="l" style="width:${b.loss * 100}%"></span></div>
+      <div class="wpbar-key"><span><i class="w"></i>勝 ${pct(b.win, 1)}</span><span><i class="t"></i>和 ${pct(b.tie, 1)}</span><span><i class="l"></i>敗 ${pct(b.loss, 1)}</span></div>`;
+    const opts = Object.fromEntries(w.options.map((o) => [o.key, o]));
+    return `<section class="block">
+      <h2>勝率：第 ${w.context.inning} 局${w.context.half_label}、${diffText(w.context.score_diff)}，現在贏球的機會</h2>
+      <p class="lede">同一個壘況，比分和局數不同，戰術的價值就不同。勝率模型把這些算進來（兩隊都當作聯盟平均，見「勝率」頁的方法與驗證）。</p>
+      <div class="wp-answer">
+        <div class="big num">${pct(b.win, 0)}<small>勝</small></div>
+        <div>${bar}</div>
+      </div>
+      <div class="tactic-cards wp-cards">${wpStealCard(opts.steal, W0)}${wpBuntCard(opts.bunt, opts.normal, W0)}</div>
+      <h3 style="margin-top:20px">判讀</h3>
+      <ul class="reading">${w.reading.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+      <p class="small muted">${esc(w.unit)}。${esc(w.win_prob.rules)}。</p>
+    </section>`;
+  }
+
+  function wpStealCard(o, W0) {
+    if (!o || !o.available) return `<div class="tcard off"><h3>盜壘</h3><p class="small">${esc((o && o.reason) || "此局面沒有可盜的壘")}</p></div>`;
+    const m = o.model, s = o.history.success;
+    const pw = m.p_star_wp;
+    const pwText = pw == null ? "—" : pw >= 1 ? "不划算" : pw <= 0 ? "都划算" : pct(pw, 0);
+    const ev = m.expected_value;
+    return `<div class="tcard"><h3>${esc(o.name)}</h3>
+      <p class="layer">損益兩平成功率</p>
+      <dl><dt>以勝率計</dt><dd style="color:var(--orange)">${pwText}</dd><dt>以得分期望計</dt><dd>${pct(m.p_star_re, 0)}</dd>
+      <dt>歷史成功率</dt><dd data-tip="${esc(m.p_source)}${s && s.n ? `<br>本局面 ${kn(s)}` : ""}">${pct(m.p_used, 0)}</dd></dl>
+      ${pw != null && pw > 0 && pw < 1 ? wpGauge(s, pw, m.p_star_re) : ""}
+      <p class="layer">勝率（攻擊方）</p>
+      <dl><dt>不跑</dt><dd>${pct(W0, 1)}</dd><dt>成功後</dt><dd data-tip="${esc(m.success_state)}">${pct(m.W_success, 1)}</dd>
+      <dt>失敗後</dt><dd data-tip="${esc(m.fail_state)}">${pct(m.W_fail, 1)}</dd>
+      <dt>以歷史成功率嘗試</dt><dd>${ev == null ? "—" : pct(ev, 1)}${ev == null ? "" : `<br><span class="small" style="font-weight:400">${pp(ev - W0)}</span>`}</dd></dl></div>`;
+  }
+
+  function wpBuntCard(o, normal, W0) {
+    const nh = normal && normal.history;
+    const histRow = (label, h) => (h && h.n ? `<dt>${label}<br><span class="small">n = ${int(h.n)}${h.note ? "・" + esc(h.note) : ""}</span></dt><dd>${pct(h.value, 1)}<br><span class="small" style="font-weight:400">${pp(h.delta)}</span></dd>` : "");
+    if (!o || !o.available) {
+      return `<div class="tcard off"><h3>短打（犧牲觸擊）</h3><p class="small">兩出局或無人在壘時，通常不是犧牲觸擊的情境。</p>
+        <p class="layer">歷史：打完後的平均勝率</p><dl>${histRow("正常打擊", nh)}</dl></div>`;
+    }
+    const m = o.model;
+    return `<div class="tcard"><h3>短打（犧牲觸擊）</h3>
+      <p class="layer">理想犧牲（打者出局、跑者各進一壘）</p>
+      <dl><dt>之後局面</dt><dd style="font-family:var(--text);font-size:13px;font-weight:400">${esc(m.ideal_state)}</dd>
+      <dt>勝率變化</dt><dd style="color:${m.ideal_delta > 0 ? "var(--orange)" : "var(--slate)"}">${pp(m.ideal_delta)}</dd>
+      <dt>得分期望變化</dt><dd>${sgn(m.re_ideal_delta)} 分</dd></dl>
+      <p class="layer">歷史：打完後的平均勝率（含選擇偏誤）</p>
+      <dl>${histRow("有觸擊代碼", o.history)}${histRow("正常打擊", nh)}</dl></div>`;
+  }
+
+  function wpGauge(s, pw, pr) {
+    const W = 300, x = (p) => 10 + p * (W - 20);
+    const close = pr != null && Math.abs(pr - pw) < 0.12;
+    let g = `<div class="gauge"><svg viewBox="0 0 ${W} 50" role="img" aria-label="成功率與兩種門檻">
+      <line x1="10" x2="${W - 10}" y1="24" y2="24" stroke="var(--line)" stroke-width="6" stroke-linecap="round"/>`;
+    [0, 0.25, 0.5, 0.75, 1].forEach((t) => (g += `<text x="${x(t)}" y="47" text-anchor="middle" style="font-size:10.5px;fill:var(--muted)">${t * 100}%</text>`));
+    if (s && s.n && s.ci_low != null) {
+      g += `<g data-tip="本局面成功率 <b>${pct(s.pct)}</b>（${kn(s)}）<br>95% 區間 ${pct(s.ci_low)}–${pct(s.ci_high)}">
+        <line x1="${x(s.ci_low)}" x2="${x(s.ci_high)}" y1="24" y2="24" stroke="var(--navy)" stroke-width="6" stroke-linecap="round"/>
+        <circle cx="${x(s.pct)}" cy="24" r="6.5" fill="#fff" stroke="var(--navy)" stroke-width="2.5"/></g>`;
+    }
+    if (pr != null) g += `<g data-tip="以得分期望計的門檻 <b>${pct(pr)}</b>"><line x1="${x(pr)}" x2="${x(pr)}" y1="12" y2="36" stroke="var(--slate)" stroke-width="2" stroke-dasharray="3 2"/><text x="${x(pr) + (close ? (pr > pw ? 3 : -3) : 0)}" y="9" text-anchor="${close ? (pr > pw ? "start" : "end") : "middle"}" style="font-size:10px;fill:var(--slate)">RE</text></g>`;
+    g += `<g data-tip="以勝率計的門檻 <b>${pct(pw)}</b>"><line x1="${x(pw)}" x2="${x(pw)}" y1="12" y2="36" stroke="var(--orange)" stroke-width="3"/><text x="${x(pw) + (close ? (pr > pw ? -3 : 3) : 0)}" y="9" text-anchor="${close ? (pr > pw ? "end" : "start") : "middle"}" style="font-size:10px;fill:var(--orange);font-weight:700">勝率</text></g>`;
+    return g + `</svg></div>`;
   }
 
   function filteredBlock(fl) {
@@ -625,6 +720,120 @@
       ${footer()}`;
   }
 
+  // ---------------- Win probability view ----------------
+  const wpColor = (v) => {
+    if (v == null) return "transparent";
+    const t = Math.min(1, Math.abs(v - 0.5) * 2);
+    return v >= 0.5 ? `rgba(217, 98, 43, ${0.08 + 0.82 * t})` : `rgba(21, 35, 61, ${0.06 + 0.84 * t})`;
+  };
+  async function renderWP() {
+    const main = $("#main");
+    let v, tbl, grid, steals;
+    try {
+      [v, tbl, grid, steals] = await Promise.all([
+        get("/api/wp-validation"), get(`/api/wp-table?half=${S.wpHalf}`), get("/api/wp-steal-grid"), get("/api/steals"),
+      ]);
+    } catch (e) { main.innerHTML = errorBox(e); return; }
+    if (!v) { main.innerHTML = `<div class="error">尚未產生勝率模型驗證結果，請執行 <code>python src/wp_eval.py</code>。</div>`; return; }
+    const val = v.validation, o = val.overall, d = val.model_vs_source, rc = val.recalibration_check;
+
+    // heat table
+    const heat = `<div class="panel table-wrap"><table class="wp-heat"><thead><tr><th>局數</th>${tbl.diffs.map((x) => `<th class="r">${x > 0 ? "+" : ""}${x}</th>`).join("")}</tr></thead>
+      <tbody>${tbl.rows.map((r) => `<tr><td>${r.inning} 局${tbl.half_label}</td>${r.values.map((val2, j) => {
+        const dd = tbl.diffs[j];
+        if (val2 == null) return `<td class="na">—</td>`;
+        const dark = Math.abs(val2 - 0.5) > 0.28;
+        return `<td><button type="button" class="wpcell${dark ? " dark" : ""}" style="background:${wpColor(val2)}" data-wp="${r.inning},${dd}"
+          data-tip="${r.inning} 局${tbl.half_label}開始・攻擊方${diffText(dd)}<br>勝率當量 <b>${pct(val2, 1)}</b><br>點一下帶入查詢局面">${Math.round(val2 * 100)}</button></td>`;
+      }).join("")}</tr>`).join("")}</tbody></table>
+      <p class="small muted">數字為攻擊方勝率當量（%）＝P(勝) + 0.5 × P(和)；欄位是攻擊方分差。半局開始、0 出局、無人在壘（第 10 局起為突破僵局的二壘有人）。${tbl.half === 1 ? "第 9 局起下半局攻擊方已領先＝比賽結束，以 — 表示。" : ""}</p></div>`;
+
+    // steal grid
+    const leagueRate = {}; (steals.classic || []).filter((r) => r.steal === "盜二壘").forEach((r) => (leagueRate[r.outs] = r));
+    const gridRows = [0, 1, 2].map((outs) => {
+      const rows = grid.rows.filter((r) => r.outs === outs);
+      const lr = leagueRate[outs];
+      return `<tr class="grp"><td colspan="${grid.diffs.length + 2}"><b>${outs} 出局・一壘有人</b>　得分期望門檻 ${pct(rows[0].p_star_re, 0)}${lr ? `｜歷史盜二壘成功率 ${pct(lr.rate, 0)}（${int(lr.success)} / ${int(lr.attempts)}）` : ""}</td></tr>` +
+        rows.map((r) => `<tr><td>${r.inning} 局${r.half_label}</td>${r.cells.map((c, j) => {
+          if (c == null) return `<td class="na">—</td>`;
+          const lower = c < r.p_star_re - 0.02, higher = c > r.p_star_re + 0.02;
+          const txt = c >= 1 ? "不划算" : pct(c, 0);
+          return `<td class="n ${lower ? "lower" : higher ? "higher" : ""}" data-tip="${r.inning} 局${r.half_label}・${outs} 出局・攻擊方${diffText(grid.diffs[j])}<br>勝率門檻 <b>${c >= 1 ? "> 100%" : pct(c, 1)}</b>｜得分期望門檻 ${pct(r.p_star_re, 1)}">${txt}</td>`;
+        }).join("")}<td class="n muted">${pct(r.p_star_re, 0)}</td></tr>`).join("");
+    }).join("");
+    const stealTable = `<div class="panel table-wrap"><table class="wp-grid"><thead><tr><th>局數</th>${grid.diffs.map((x) => `<th class="r">${x === 0 ? "同分" : (x > 0 ? "領先 " : "落後 ") + Math.abs(x)}</th>`).join("")}<th class="r">RE 門檻</th></tr></thead><tbody>${gridRows}</tbody></table>
+      <div class="legend" style="margin-top:10px"><span><i style="width:14px;height:14px;background:var(--orange-soft)"></i>勝率門檻比 RE 門檻低 2 個百分點以上</span><span><i style="width:14px;height:14px;background:var(--bin-1)"></i>比 RE 門檻高 2 個百分點以上</span></div></div>`;
+
+    // calibration chart
+    const cal = val.calibration, cals = val.calibration_source;
+    const S0 = 300, P = 40, X = (p) => P + p * (S0 - P - 10), Y = (p) => S0 - P - p * (S0 - P - 10);
+    let cs = `<svg class="cal" viewBox="0 0 ${S0} ${S0}" role="img" aria-label="校準圖：預測勝率與實際結果">`;
+    [0, 0.25, 0.5, 0.75, 1].forEach((t) => (cs += `<line x1="${X(t)}" x2="${X(t)}" y1="${Y(0)}" y2="${Y(1)}" stroke="var(--line)"/><line x1="${X(0)}" x2="${X(1)}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/>
+      <text x="${X(t)}" y="${Y(0) + 16}" text-anchor="middle">${t * 100}%</text><text x="${X(0) - 6}" y="${Y(t) + 4}" text-anchor="end">${t * 100}%</text>`));
+    cs += `<line x1="${X(0)}" y1="${Y(0)}" x2="${X(1)}" y2="${Y(1)}" stroke="var(--muted)" stroke-dasharray="4 4"/>`;
+    cals.forEach((c) => (cs += `<circle cx="${X(c.pred)}" cy="${Y(c.obs)}" r="5" fill="#fff" stroke="var(--slate)" stroke-width="2" data-tip="homeWE ${esc(c.bin)}<br>預測 ${pct(c.pred)}｜實際 <b>${pct(c.obs)}</b><br>${int(c.n)} 打席・${int(c.n_games)} 場"/>`));
+    cs += `<polyline fill="none" stroke="var(--orange)" stroke-width="2" points="${cal.map((c) => `${X(c.pred)},${Y(c.obs)}`).join(" ")}"/>`;
+    cal.forEach((c) => (cs += `<circle cx="${X(c.pred)}" cy="${Y(c.obs)}" r="5.5" fill="var(--orange)" data-tip="本模型 ${esc(c.bin)}<br>預測 ${pct(c.pred)}｜實際 <b>${pct(c.obs)}</b><br>${int(c.n)} 打席・${int(c.n_games)} 場"/>`));
+    cs += `<text x="${X(0.5)}" y="${S0 - 4}" text-anchor="middle">預測主隊勝率</text><text transform="translate(10 ${Y(0.5)}) rotate(-90)" text-anchor="middle">實際</text></svg>`;
+
+    const phases = Object.keys(val.by_phase);
+    const metricTable = `<table><thead><tr><th>方法</th><th class="r">Brier（整體）</th><th class="r">對數損失</th>${phases.map((p) => `<th class="r">Brier ${esc(p)}</th>`).join("")}</tr></thead><tbody>
+      ${[["本模型", "model"], ["來源 homeWE", "source_homeWE"], ["常數（主隊勝率）", "constant"]].map(([n, k]) => `<tr><td>${n}</td><td class="n">${o[k].brier.toFixed(4)}</td><td class="n">${o[k].logloss.toFixed(4)}</td>${phases.map((p) => `<td class="n">${val.by_phase[p][k].brier.toFixed(4)}</td>`).join("")}</tr>`).join("")}
+      </tbody></table><p class="small muted">越低越好。每個打席前預測一次，共 ${int(o.model.n)} 個打席、${int(v.scope.n_games)} 場；目標值為 ${esc(v.scope.target)}。延長賽樣本 ${int(val.by_phase["延長賽"] ? val.by_phase["延長賽"].model.n : 0)} 個打席。</p>`;
+
+    const spots = `<table><thead><tr><th>局面（半局開始）</th><th class="r">場數</th><th class="r">實際</th><th class="r">本模型</th><th class="r">homeWE</th></tr></thead><tbody>
+      ${val.spot_checks.map((r) => `<tr><td>${esc(r.label)}</td><td class="n">${int(r.n_games)}</td><td class="n" data-tip="±1.96 標準誤：${pct(Math.max(0, r.observed - 1.96 * r.se))}–${pct(Math.min(1, r.observed + 1.96 * r.se))}">${pct(r.observed, 1)}</td>
+        <td class="n">${pct(r.model, 1)}</td><td class="n">${pct(r.source_homeWE, 1)}</td></tr>`).join("")}</tbody></table>
+      <p class="small muted">攻擊方的勝率當量；只列至少 50 場的局面。滑過「實際」可看 95% 區間。</p>`;
+
+    main.innerHTML = `
+      <h1>勝率模型：把局數、上下半局和比分算進來</h1>
+      <p class="lede">得分期望值（RE）只回答「這半局平均還能得幾分」。可是第 9 局同分時，多拿 1 分的價值遠大於第 2 局。這個模型用 24 格局面的半局得分分布，依中職規則往後推算整場比賽：第 9 局起的再見、12 局和局、2024 年起的突破僵局都算在內。</p>
+      <div class="grid-3">
+        <div class="panel"><div class="num" style="font-size:40px;font-weight:600;line-height:1">${o.model.brier.toFixed(4)}</div><p class="small muted" style="margin:6px 0 0">交叉驗證 Brier 分數（越低越好）；來源 homeWE ${o.source_homeWE.brier.toFixed(4)}、只猜主隊勝率 ${o.constant.brier.toFixed(4)}</p></div>
+        <div class="panel"><div class="num" style="font-size:40px;font-weight:600;line-height:1">${d.brier_diff > 0 ? "+" : "−"}${Math.abs(d.brier_diff).toFixed(4)}</div><p class="small muted" style="margin:6px 0 0">本模型 − homeWE；95% 區間 ${d.ci_low.toFixed(4)} 到 ${d.ci_high.toFixed(4)}（以比賽為單位 bootstrap）${d.ci_high < 0 ? "，區間全在 0 以下" : ""}</p></div>
+        <div class="panel"><div class="num" style="font-size:40px;font-weight:600;line-height:1">${rc.slope_mean.toFixed(2)}</div><p class="small muted" style="margin:6px 0 0">校準斜率（理想為 1）：領先方實際贏得比模型說的多，可能是強隊比較常領先</p></div>
+      </div>
+
+      <section class="block"><h2>各局數、比分的勝率</h2>
+        <p class="lede">攻擊方在半局開始時的勝率。點任一格會帶入「查詢局面」，可再加上出局數與跑者。</p>
+        <div class="seg" role="group" aria-label="上下半局" style="margin-bottom:12px"><button type="button" data-wphalf="top" aria-pressed="${S.wpHalf === "top"}">上半（客隊進攻）</button><button type="button" data-wphalf="bottom" aria-pressed="${S.wpHalf === "bottom"}">下半（主隊進攻）</button></div>
+        ${heat}</section>
+
+      <section class="block"><h2>晚局盜二壘：比分不同，門檻就不同</h2>
+        <p class="lede">一壘有人、跑者盜二壘至少要多高的成功率，勝率才不會下降。只看得分期望時，每種出局數只有一個門檻；換成勝率後，同分或領先時門檻明顯變低（多推進一個壘特別值錢），落後 2 分時反而變高（只差一個壘幫助不大，被抓代價更大）。</p>
+        ${stealTable}</section>
+
+      <section class="block"><h2>模型準不準</h2>
+        <p class="lede">${esc(val.design)}。和來源資料附帶的 homeWE 用同一批打席比較。</p>
+        <div class="panel table-wrap">${metricTable}</div>
+        <div class="grid-2" style="margin-top:14px">
+          <div class="panel"><h3>校準：預測幾成，實際就贏幾成嗎</h3>${cs}
+            <div class="legend"><span><i style="width:10px;height:10px;border-radius:50%;background:var(--orange)"></i>本模型</span><span><i style="width:10px;height:10px;border-radius:50%;border:2px solid var(--slate)"></i>來源 homeWE</span><span><i class="key-base" style="border-top-color:var(--muted)"></i>完全校準</span></div>
+            <p class="small muted">${esc(rc.reading)}校準斜率 ${rc.slope_mean.toFixed(2)}（各折 ${rc.slope_range[0]}–${rc.slope_range[1]}），校準後 Brier ${rc.brier_raw.toFixed(5)} → ${rc.brier_recalibrated.toFixed(5)}。</p></div>
+          <div class="panel table-wrap"><h3>常見局面：模型 vs 實際</h3>${spots}</div>
+        </div>
+        <div class="callout neutral small">和局：實際 ${val.ties.observed} 場，其中打滿 12 局的 ${val.ties.observed_after_12} 場；模型賽前預期 ${val.ties.expected_pregame} 場。${esc(val.ties.note)}。另外 ${v.scope.excluded_short_games.length} 場因雨提前結束的比賽不列入評估。</div>
+      </section>
+
+      <section class="block"><h2>方法與假設</h2>
+        <div class="grid-2">
+          <div class="panel"><h3>怎麼算</h3><ul class="reading">${v.method.steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
+          <div class="panel"><h3>沒有算進去的</h3><ul class="reading">${v.method.assumptions.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
+        </div>
+        <p class="small muted">目前規則：${esc(v.method.current_rules)}。程式：<code>win_prob.py</code>（模型）・<code>wp_eval.py</code>（驗證）・<code>wp_tactics.py</code>（戰術換算）。</p>
+      </section>
+      ${footer()}`;
+
+    main.querySelectorAll("[data-wphalf]").forEach((btn) => btn.addEventListener("click", () => { S.wpHalf = btn.dataset.wphalf; renderWP(); }));
+    main.querySelectorAll("[data-wp]").forEach((btn) => btn.addEventListener("click", () => {
+      const [inn, dd] = btn.dataset.wp.split(",").map(Number);
+      S.inning = inn; S.diff = dd; S.half = tbl.half === 0 ? "top" : "bottom"; S.outs = 0;
+      S.r1 = false; S.r3 = false; S.r2 = S.tiebreak && inn >= 10;
+      location.hash = "#query";
+    }));
+  }
+
   // ---------------- Data & method view ----------------
   async function renderData() {
     const main = $("#main");
@@ -649,7 +858,7 @@
     });
     svg += `<line x1="${X(sc.weighted_ratio)}" x2="${X(sc.weighted_ratio)}" y1="14" y2="80" stroke="var(--orange)" stroke-width="2.5"/>
       <text x="${X(sc.weighted_ratio) + 6}" y="76" style="fill:var(--orange);font-weight:700">加權 ${sc.weighted_ratio.toFixed(3)}</text></svg>`;
-    const statusTag = { "已驗證": "good", "觀察": "navy", "未驗證": "", "尚未建立": "warn" };
+    const statusTag = { "已驗證": "good", "已建立": "good", "觀察": "navy", "未驗證": "", "尚未建立": "warn" };
     const rt = q.record_type_counts;
     const rtName = { plate_appearance: "一般打席", baserunning_inning_end: "跑壘出局結束半局", tiebreak_runner_placeholder: "突破僵局占位", substitution_only: "純換人", game_ended_mid_pa: "比賽在打席中結束" };
     main.innerHTML = `
@@ -664,14 +873,16 @@
           <div><b>A. 匯入與品質檢查</b>逐場讀檔、建立 game_id、展開主客隊打席、標記特殊紀錄<br><code>data_processor.py</code></div>
           <div><b>B. RE 引擎</b>重建半局、計算剩餘得分與 24 格 RE、各季表<br><code>re_engine.py</code></div>
           <div><b>C. 情境與戰術</b>結果分布、狀態轉移、觸擊比較、盜壘重建、戰術比較<br><code>scenario.py・steals.py・tactics.py</code></div>
-          <div><b>D. API 與網站</b>FastAPI 端點與本網站<br><code>main.py・frontend/</code></div>
+          <div><b>D. 勝率模型</b>半局得分分布、逐半局推算、以比賽為單位交叉驗證<br><code>win_prob.py・wp_eval.py・wp_tactics.py</code></div>
+          <div><b>E. API 與網站</b>FastAPI 端點與本網站<br><code>main.py・frontend/</code></div>
         </div></section>
 
       <section class="block"><h2>公式</h2>
         <p>剩餘得分</p><div class="formula">Rᵢ = 半局最終得分 − 打席前已得分</div>
         <p>得分期望值與標準誤</p><div class="formula">RE(o, b) = 平均 Rᵢ　　SE = s ÷ √n</div>
         <p>壘況編碼</p><div class="formula">b = 1·一壘 + 2·二壘 + 4·三壘</div>
-        <p>損益兩平成功率</p><div class="formula">p* = (V原狀態 − V失敗) ÷ (V成功 − V失敗)</div>
+        <p>損益兩平成功率（V 可以是 RE，也可以是勝率）</p><div class="formula">p* = (V原狀態 − V失敗) ÷ (V成功 − V失敗)</div>
+        <p>勝率（逐半局推算）</p><div class="formula">W(局, 上下, 出局, 壘, 分差) = Σᵣ q(r ∣ 出局, 壘) · W(半局結束, 分差 ± r)</div>
         <p class="small muted">半局最終得分優先取下一個半局第一個打席的打席前比分；全場最後半局才用最後一筆結束比分。標準誤假設觀察互相獨立，同半局打席彼此相關，實際不確定性可能更大。</p></section>
 
       <section class="block"><h2>和來源 RE 欄位比對：24 格全部偏低，但幅度均勻</h2>
@@ -701,7 +912,7 @@
     return `<div class="error"><b>讀不到分析資料。</b><br>${esc(e.message)}<br><span class="small">請在專案資料夾執行 <code>python -m uvicorn main:app --app-dir src</code> 後，用 http://127.0.0.1:8000 開啟本頁。</span></div>`;
   }
   const route = () => (location.hash.replace(/^#\/?/, "") || "query").split("?")[0];
-  const VIEWS = { query: renderQuery, re: renderRE, steal: renderSteal, bunt: renderBunt, data: renderData };
+  const VIEWS = { query: renderQuery, wp: renderWP, re: renderRE, steal: renderSteal, bunt: renderBunt, data: renderData };
   function navigate() {
     const r = VIEWS[route()] ? route() : "query";
     document.querySelectorAll(".tabs a").forEach((a) => a.setAttribute("aria-current", a.getAttribute("href") === `#${r}` ? "page" : "false"));
