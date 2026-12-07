@@ -48,9 +48,9 @@ def steal_option(bases: int) -> dict | None:
         return {"target": "2B", "label": "一壘跑者盜二壘", "success_bases": (bases & ~1) | 2, "fail_bases": bases & ~1, "runs": 0}
     if bases in (2, 3):  # 二壘跑者盜三壘（一二壘時假設一壘跑者不動）
         return {"target": "3B", "label": "二壘跑者盜三壘", "success_bases": (bases & ~2) | 4, "fail_bases": bases & ~2, "runs": 0}
-    if bases in (4, 6):  # 三壘跑者盜本壘
+    if bases in (4, 6, 7):  # 三壘跑者盜本壘（二三壘、滿壘時假設其他跑者不動）
         return {"target": "HOME", "label": "三壘跑者盜本壘", "success_bases": bases & ~4, "fail_bases": bases & ~4, "runs": 1}
-    return None
+    return None  # 只有無人在壘時沒有可盜的壘
 
 
 def normal_option(state: pd.DataFrame, v0: float) -> dict:
@@ -114,7 +114,7 @@ def bunt_option(state: pd.DataFrame, outs: int, bases: int, lookup: dict, v0: fl
 def steal_option_eval(outs: int, bases: int, lookup: dict, v0: float, filters: Filters | None) -> dict:
     opt = steal_option(bases)
     if opt is None:
-        return {"key": "steal", "name": "盜壘", "available": False, "reason": "沒有可盜的空壘（無人在壘或滿壘）"}
+        return {"key": "steal", "name": "盜壘", "available": False, "reason": "壘上沒有跑者"}
     ev = steal_events()
     if filters and filters.active:
         ev = filters_on_steals(ev, filters)

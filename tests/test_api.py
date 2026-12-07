@@ -85,8 +85,10 @@ def test_tactics(client):
     assert steal["model"]["p_star"] == pytest.approx(0.678, abs=1e-3)
     bunt = r["options"][1]
     assert bunt["model"]["ideal_sacrifice_value"] == pytest.approx(0.660, abs=1e-3)
-    none = client.post("/api/tactics", json={"outs": 2, "runner_on_first": True, "runner_on_second": True, "runner_on_third": True}).json()
-    assert none["options"][2]["available"] is False
+    loaded = client.post("/api/tactics", json={"outs": 2, "runner_on_first": True, "runner_on_second": True, "runner_on_third": True}).json()
+    assert loaded["options"][2]["available"] is True and loaded["options"][2]["name"] == "三壘跑者盜本壘"
+    empty = client.post("/api/tactics", json={"outs": 0, "runner_on_first": False}).json()
+    assert empty["options"][2]["available"] is False
 
 
 def test_steals(client):

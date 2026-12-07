@@ -147,7 +147,8 @@ def test_advance_and_steal_option():
     assert steal_option(5)["success_bases"] == 6 and steal_option(5)["fail_bases"] == 4
     assert steal_option(3)["success_bases"] == 5
     assert steal_option(6)["runs"] == 1
-    assert steal_option(0) is None and steal_option(7) is None
+    assert steal_option(0) is None
+    assert steal_option(7) == {"target": "HOME", "label": "三壘跑者盜本壘", "success_bases": 3, "fail_bases": 3, "runs": 1}
 
 
 # ---------- 勝率模型（合成得分分布） ----------

@@ -95,7 +95,7 @@ def compare(inning: int, half: int, outs: int, bases: int, score_diff: int, tieb
 
     opt = tactics.steal_option(bases)
     if opt is None:
-        options.append({"key": "steal", "name": "盜壘", "available": False, "reason": "沒有可盜的空壘（無人在壘或滿壘）"})
+        options.append({"key": "steal", "name": "盜壘", "available": False, "reason": "壘上沒有跑者"})
     else:
         re_eval = tactics.steal_option_eval(outs, bases, lookup, v0, None)
         Ws = va(outs, opt["success_bases"], opt["runs"])

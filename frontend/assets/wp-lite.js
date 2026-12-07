@@ -148,7 +148,7 @@
       }
       options.push(bo);
       if (!st.steal) {
-        options.push({ key: "steal", name: "盜壘", available: false, reason: "沒有可盜的空壘（無人在壘或滿壘）" });
+        options.push({ key: "steal", name: "盜壘", available: false, reason: "壘上沒有跑者" });
       } else {
         const s = st.steal;
         const Ws = va(outs, s.success_bases, s.runs), Wf = va(outs + 1, s.fail_bases, 0);

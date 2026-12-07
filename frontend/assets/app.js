@@ -338,7 +338,7 @@
   function stealDecision(w, tc) {
     const t = tc.options.find((x) => x.key === "steal");
     const wo = w ? w.options.find((x) => x.key === "steal") : null;
-    if (!t || !t.available) return decisionCard("steal", "off", "盜壘", "沒有可以盜的壘", BASES[basesCode()] === "滿壘" ? "壘上都有人。" : "壘上沒有跑者。");
+    if (!t || !t.available) return decisionCard("steal", "off", "盜壘", "沒有可以盜的壘", "壘上沒有跑者。");
     const ps = wo ? wo.model.p_star_wp : t.model.p_star;
     const lg = t.model.p_used;
     const s = t.history.success;
@@ -346,10 +346,14 @@
     if (ps == null) return decisionCard("steal", "off", name, "算不出門檻", "成功和失敗後的局面價值相同。");
     if (ps >= 1) return decisionCard("steal", "no", name, "不建議跑", "這個比分下，就算一定成功，贏球機會也不會變高；被抓的代價比較大。", "不划算");
     if (ps <= 0) return decisionCard("steal", "yes", name, "放心跑", "就算被抓，贏球機會也不會變低。", "划算");
-    const gap = lg == null ? 0 : lg - ps;
-    const tone = gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
-    const chip = gap > 0.03 ? "一般跑者就划算" : gap < -0.03 ? "要比一般跑者更會跑" : "跟一般跑者差不多，看人";
-    const seen = s && s.n >= 30 ? `歷史上這個局面跑了 ${int(s.n)} 次，成功 ${pct(s.pct, 0)}。` : `這個局面樣本少，參考全聯盟同類盜壘 ${pct(lg, 0)}。`;
+    const L = t.history.league_same_target;
+    const fewLeague = !(s && s.n >= 30) && (!L || L.n < 30);
+    const gap = lg == null || fewLeague ? 0 : lg - ps;
+    const tone = fewLeague ? "mid" : gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
+    const chip = fewLeague ? "歷史太少人跑，看跑者和捕手" : gap > 0.03 ? "一般跑者就划算" : gap < -0.03 ? "要比一般跑者更會跑" : "跟一般跑者差不多，看人";
+    const seen = s && s.n >= 30 ? `歷史上這個局面跑了 ${int(s.n)} 次，成功 ${pct(s.pct, 0)}。`
+      : fewLeague ? `三季全聯盟只有 ${int(L ? L.n : 0)} 次${t.model.success_state.includes("得 1 分") ? "盜本壘" : "同類盜壘"}（成功 ${int(L ? L.k : 0)} 次），樣本太少，沒辦法拿來判斷一般跑者的成功率。`
+      : `這個局面樣本少，參考全聯盟同類盜壘 ${pct(lg, 0)}。`;
     const reLine = wo && t.model.p_star != null ? `只看這半局平均得分的話，門檻是 ${pct(t.model.p_star, 0)}。` : "";
     return decisionCard("steal", tone, name, `跑者成功率要超過 <span class="num">${pct(ps, 0)}</span> 才值得跑`, `${seen}${reLine}`, chip);
   }
