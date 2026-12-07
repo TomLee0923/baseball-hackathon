@@ -1,0 +1,163 @@
+{
+  "counts": {
+    "SB": 1338,
+    "CS": 603,
+    "CS_E": 5,
+    "PO": 85
+  },
+  "overall_rate": 0.6876,
+  "overall_rate_definition": "SB ÷ (SB + CS + CS_E)，三季所有情境；PO（牽制出局）另計，不在分母內",
+  "overall_rate_with_po": 0.6588,
+  "n_events": 1999,
+  "status_counts": {
+    "ok": 1893,
+    "ambiguous": 52,
+    "mixed_unobserved": 25,
+    "inconsistent_with_observed": 17,
+    "not_first_runner_event": 12
+  },
+  "n_reconstructed": 1893,
+  "reconstruction_rate": 0.947,
+  "validation": {
+    "n_checked": 1271,
+    "n_match": 1259,
+    "match_rate": 0.9906,
+    "description": "盜壘發生在打席中途、且為唯一中途跑壘事件時，PA.(outs,bases) 即事件後實際局面；以此檢驗推論規則。"
+  },
+  "pa_bases_semantics": {
+    "sb_rows_with_runner_on_2nd_in_PA_bases": 0.8214,
+    "finding": "PA.outs / PA.bases 為「結束打席前」（最後一球之前）局面，已包含中途盜壘結果；這解釋了 H5。"
+  },
+  "target_counts": {
+    "2B": 1731,
+    "PO@1": 61,
+    "3B": 59,
+    "DOUBLE": 30,
+    "PO@2": 8,
+    "HOME": 4
+  },
+  "classic": [
+    {
+      "steal": "盜二壘",
+      "outs": 0,
+      "start_bases": 1,
+      "state": "0 出局・一壘有人",
+      "attempts": 336,
+      "success": 222,
+      "rate": 0.6607,
+      "ci_low": 0.6085,
+      "ci_high": 0.7093,
+      "pickoffs": 22,
+      "V0": 0.8099,
+      "V_success": 1.0793,
+      "V_fail": 0.2423,
+      "p_star": 0.6781,
+      "verdict": "與門檻無明顯差異"
+    },
+    {
+      "steal": "盜二壘",
+      "outs": 1,
+      "start_bases": 1,
+      "state": "1 出局・一壘有人",
+      "attempts": 567,
+      "success": 359,
+      "rate": 0.6332,
+      "ci_low": 0.5927,
+      "ci_high": 0.6718,
+      "pickoffs": 18,
+      "V0": 0.501,
+      "V_success": 0.6598,
+      "V_fail": 0.0859,
+      "p_star": 0.7233,
+      "verdict": "低於門檻"
+    },
+    {
+      "steal": "盜二壘",
+      "outs": 2,
+      "start_bases": 1,
+      "state": "2 出局・一壘有人",
+      "attempts": 667,
+      "success": 459,
+      "rate": 0.6882,
+      "ci_low": 0.652,
+      "ci_high": 0.7222,
+      "pickoffs": 20,
+      "V0": 0.1941,
+      "V_success": 0.3154,
+      "V_fail": 0.0,
+      "p_star": 0.6154,
+      "verdict": "高於門檻"
+    },
+    {
+      "steal": "盜三壘",
+      "outs": 0,
+      "start_bases": 2,
+      "state": "0 出局・二壘有人",
+      "attempts": 1,
+      "success": 0,
+      "rate": 0.0,
+      "ci_low": 0.0,
+      "ci_high": 0.7935,
+      "pickoffs": 1,
+      "V0": 1.0793,
+      "V_success": 1.369,
+      "V_fail": 0.2423,
+      "p_star": 0.7429,
+      "verdict": "與門檻無明顯差異"
+    },
+    {
+      "steal": "盜三壘",
+      "outs": 1,
+      "start_bases": 2,
+      "state": "1 出局・二壘有人",
+      "attempts": 21,
+      "success": 16,
+      "rate": 0.7619,
+      "ci_low": 0.5491,
+      "ci_high": 0.8937,
+      "pickoffs": 0,
+      "V0": 0.6598,
+      "V_success": 0.8802,
+      "V_fail": 0.0859,
+      "p_star": 0.7225,
+      "verdict": "與門檻無明顯差異"
+    },
+    {
+      "steal": "盜三壘",
+      "outs": 2,
+      "start_bases": 2,
+      "state": "2 出局・二壘有人",
+      "attempts": 8,
+      "success": 7,
+      "rate": 0.875,
+      "ci_low": 0.5291,
+      "ci_high": 0.9776,
+      "pickoffs": 6,
+      "V0": 0.3154,
+      "V_success": 0.3353,
+      "V_fail": 0.0,
+      "p_star": 0.9407,
+      "verdict": "與門檻無明顯差異"
+    }
+  ],
+  "records_by_season": {
+    "2023": {
+      "SB": 392,
+      "CS": 177,
+      "CS_E": 0,
+      "PO": 26
+    },
+    "2024": {
+      "SB": 438,
+      "CS": 187,
+      "CS_E": 2,
+      "PO": 21
+    },
+    "2025": {
+      "SB": 508,
+      "CS": 239,
+      "CS_E": 3,
+      "PO": 38
+    }
+  }
+}

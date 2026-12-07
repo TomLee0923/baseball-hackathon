@@ -1,360 +1,221 @@
+"""步驟 B：重建半局、計算剩餘得分與 24 格 RE。
+
+觀察值定義：每個「真實打席起點」為一筆觀察。
+- 排除：突破僵局占位、純換人、事件只含 SUB 的紀錄
+- 保留：被跑壘出局中斷的打席起點（baserunning_inning_end）
+
+剩餘得分 R_i = F(半局最終得分) − S_i(打席開始前進攻方得分)
+半局最終得分：優先用「下一個半局第一個真實打席」的打席前比分；全場最後半局才用最後一筆 end 比分。
+RE 只納入完整半局（打滿三出局）且 R_i ≥ 0 的觀察。
+
+輸出：re_observations.csv、re_table.csv、re_by_season.csv、re_summary.json
 """
-re_engine.py：由 plate_appearances_all.csv 計算 24 種壘況／出局數狀態的 RE。
+from __future__ import annotations
 
-定義（本專案口徑）
-------------------
-- 觀察單位：真實打席開始前的狀態 (outs, bases)。
-- 剩餘得分：該半局「最終得分」減去該打席「打席前」的進攻方得分。
-- 半局最終得分：取下一個半局第一個真實打席的打席前比分
-  （endAwayScores/endHomeScores 在 78 筆會落後於後續跑者得分，故不使用）；
-  若為全場最後一個半局，才退而取最後一筆的 end 比分。
-- 排除：突破僵局制占位紀錄、純換人紀錄、未打滿 3 出局的半局（再見、縮短比賽）。
-- 延長賽半局納入（起始狀態 0 出局二壘有人本身是合法狀態）。2023 尚未實施
-  突破僵局制；以 2025 資料檢驗，排除延長賽對 24 格 RE 的影響最大 0.032、
-  平均 0.007，均在標準誤內，因此各年度合併計算。
-
-階段 C 新增欄位（re_observations.csv，每個真實打席一列）
-------------------------------------------------------------
-- result、pitchCodes、record_type：原樣帶入，不改寫、不補值。
-- runs_remaining：從「該打席開始前」算起的剩餘得分（RE 即其平均）。
-- runs_after：從「該打席結束後」算起的剩餘得分 = 半局最終得分 − 下一個真實打席
-  的打席前比分；該半局最後一個打席為 0。
-- runs_on_play：該打席本身造成的得分 = runs_remaining − runs_after。
-- next_outs、next_bases：同半局下一個真實打席的打席前狀態；半局最後一個打席為空，
-  next_is_half_end 為 True（僅在 half_complete 時有意義）。不使用 endBases。
-
-注意：Rebas 公布的 RE 為 2018 年至今逐日累積值；本引擎主表為 --primary
-指定範圍（預設 pooled＝所有賽季合併），另輸出各季比較（re_by_season.csv）。
-與來源的對照以資料內 RE 欄位（最後 90 天平均）為準，差距僅供量級與趨勢對照。
-"""
 import argparse
-import json
-import os
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from data_processor import as_int
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import BASES_LABEL, PROCESSED_DIR, atomic_write_csv, atomic_write_json  # noqa: E402
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_INPUT = PROJECT_ROOT / "data" / "processed" / "plate_appearances_all.csv"
-DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "data" / "processed"
-
-BASES_TEXT = {
-    0: "無人在壘", 1: "一壘有人", 2: "二壘有人", 3: "一、二壘有人",
-    4: "三壘有人", 5: "一、三壘有人", 6: "二、三壘有人", 7: "滿壘",
-}
-
-# Rebas 網頁（https://www.rebas.tw/coefficient?coef=re）手動抄錄值，列 = bases 0..7，
-# 欄 = 0/1/2 出局；抄錄日 2026-10-26，為逐日累積值，截止日晚於本資料。
-# 僅供參考：bases 3 與 4 兩列與資料內 RE 欄位的方向相反（疑為網頁圖示與數值錯置），
-# 因此主要對照改用資料內的來源 RE 欄位（見 build_source_reference）。
-WEB_PAGE_RE = {
-    0: (0.504, 0.264, 0.098),
-    1: (0.881, 0.535, 0.213),
-    2: (1.144, 0.708, 0.342),
-    3: (1.469, 0.984, 0.368),
-    4: (1.531, 0.971, 0.477),
-    5: (1.860, 1.200, 0.523),
-    6: (2.135, 1.404, 0.580),
-    7: (2.432, 1.602, 0.782),
-}
-
-REFERENCE_WINDOW_DAYS = 90   # 來源 RE 對照：取資料最後 90 天
-REFERENCE_MIN_N = 20         # 對照格樣本數低於此值不使用
-
-SMALL_SAMPLE = 100
+LOW_SAMPLE = 100  # 樣本少於此值時提醒
 
 
-def event_types(raw):
-    """從 CSV 中的 events JSON 字串取出事件類型集合；解析失敗回傳空集合。"""
-    if not isinstance(raw, str) or not raw.strip():
-        return set()
-    try:
-        events = json.loads(raw)
-    except json.JSONDecodeError:
-        return set()
-    return {e.get("type") for e in events if isinstance(e, dict)}
+def select_real_pa(pa: pd.DataFrame) -> pd.DataFrame:
+    keep = pa["record_type"].isin(["plate_appearance", "baserunning_inning_end", "game_ended_mid_pa"])
+    keep &= pa["n_non_sub_events"] > 0
+    return pa[keep].copy()
 
 
-def select_real_pa(df):
-    """保留「真實打席開始」的紀錄：排除占位紀錄與只有換人的紀錄。"""
-    types = df["events"].map(event_types)
-    only_sub_or_empty = types.map(lambda s: len(s - {"SUB"}) == 0)
-    is_placeholder = df["record_type"] == "tiebreak_runner_placeholder"
-    return df[~is_placeholder & ~only_sub_or_empty].copy()
+def build_observations(pa: pd.DataFrame) -> pd.DataFrame:
+    obs = select_real_pa(pa)
+    obs = obs.sort_values(["game_id", "inning", "team_side", "pa_index"], key=None, kind="stable")
+    # 比賽內的時間順序：每局先客(上半)後主(下半)
+    obs["half_order"] = obs["inning"] * 2 + (obs["team_side"] == "home").astype(int)
+    obs = obs.sort_values(["game_id", "half_order", "pa_index"], kind="stable").reset_index(drop=True)
 
+    is_away = obs["team_side"] == "away"
+    obs["bat_score"] = np.where(is_away, obs["away_score"], obs["home_score"])
+    obs["fld_score"] = np.where(is_away, obs["home_score"], obs["away_score"])
+    obs["bat_end_score"] = np.where(is_away, obs["end_away_score"], obs["end_home_score"])
+    obs["score_diff"] = obs["bat_score"] - obs["fld_score"]  # 進攻方角度，負值代表落後
+    obs["half_id"] = obs["game_id"] + "|" + obs["half_order"].astype(str)
 
-def build_observations(df):
-    """
-    回傳 (observations, half_report)。
-    observations：每個真實打席一列，含 runs_remaining 與半局是否完整。
-    """
-    real = select_real_pa(df)
-    real["side_is_away"] = real["team_side"] == "away"
-    real["half"] = np.where(
-        real["side_is_away"], real["inning"] * 2 - 1, real["inning"] * 2
+    # 每個半局的第一筆與最後一筆
+    g = obs.groupby("half_id", sort=False)
+    first = g.head(1).set_index("half_id")
+    last = g.tail(1).set_index("half_id")
+    halves = pd.DataFrame(
+        {
+            "game_id": first["game_id"],
+            "half_order": first["half_order"],
+            "team_side": first["team_side"],
+            "last_end_outs": last["end_outs"],
+            "last_end_bat": last["bat_end_score"],
+            "last_record_type": last["record_type"],
+        }
     )
-    real["own_before"] = np.where(
-        real["side_is_away"], real["awayScores"], real["homeScores"]
+    # 下一個半局第一筆的打席前比分
+    first_scores = first[["game_id", "half_order", "away_score", "home_score"]].reset_index()
+    first_scores = first_scores.sort_values(["game_id", "half_order"])
+    first_scores["next_away"] = first_scores.groupby("game_id")["away_score"].shift(-1)
+    first_scores["next_home"] = first_scores.groupby("game_id")["home_score"].shift(-1)
+    first_scores = first_scores.set_index("half_id")
+    halves["next_bat_start"] = np.where(
+        halves["team_side"] == "away", first_scores["next_away"], first_scores["next_home"]
     )
-    real["own_end"] = np.where(
-        real["side_is_away"], real["endAwayScores"], real["endHomeScores"]
+    halves["final_score"] = halves["next_bat_start"].fillna(halves["last_end_bat"])
+    halves["final_source"] = np.where(halves["next_bat_start"].notna(), "next_half_start", "last_end_score")
+    # 完整半局：最後一筆紀錄打完後出局數為 3
+    halves["complete"] = (halves["last_end_outs"] == 3) & (halves["last_record_type"] != "game_ended_mid_pa")
+
+    obs = obs.join(halves[["final_score", "final_source", "complete"]], on="half_id")
+    obs["runs_remaining"] = obs["final_score"] - obs["bat_score"]
+
+    # 下一個真實打席的狀態（同半局）
+    obs["next_outs"] = g["outs"].shift(-1)
+    obs["next_bases"] = g["bases"].shift(-1)
+    next_bat_start = g["bat_score"].shift(-1)
+    obs["next_is_half_end"] = obs["next_outs"].isna()
+    obs["runs_after"] = np.where(obs["next_is_half_end"], 0, obs["final_score"] - next_bat_start)
+    obs["runs_on_play"] = obs["runs_remaining"] - obs["runs_after"]
+    obs["valid_for_re"] = obs["complete"] & (obs["runs_remaining"] >= 0)
+    obs["next_state"] = np.where(
+        obs["next_is_half_end"],
+        "half_end",
+        obs["next_outs"].fillna(-1).astype(int).astype(str) + "-" + obs["next_bases"].fillna(-1).astype(int).astype(str),
     )
-
-    obs_rows = []
-    half_rows = []
-
-    for game_id, game in real.groupby("game_id", sort=False):
-        game = game.sort_values("half", kind="stable")
-        halves = sorted(game["half"].unique())
-        by_half = {h: game[game["half"] == h] for h in halves}
-
-        for i, half in enumerate(halves):
-            sub = by_half[half]
-            last = sub.iloc[-1]
-            away = bool(sub["side_is_away"].iloc[0])
-            own_col = "awayScores" if away else "homeScores"
-            complete = as_int(last["endOuts"]) == 3
-
-            has_next = i + 1 < len(halves) and halves[i + 1] == half + 1
-            if has_next:
-                final = by_half[halves[i + 1]].iloc[0][own_col]
-                final_source = "next_half_pre_score"
-            else:
-                final = last["own_end"]
-                final_source = "last_pa_end_score"
-
-            half_rows.append({
-                "game_id": game_id, "half": half,
-                "team_side": "away" if away else "home",
-                "n_pa": len(sub), "complete": bool(complete),
-                "final_source": final_source,
-            })
-
-            sub = sub.reset_index(drop=True)
-            for k in range(len(sub)):
-                r = sub.iloc[k]
-                if k + 1 < len(sub):
-                    nxt = sub.iloc[k + 1]
-                    next_outs, next_bases = as_int(nxt["outs"]), as_int(nxt["bases"])
-                    runs_after = final - nxt["own_before"]
-                else:
-                    next_outs, next_bases = None, None
-                    runs_after = 0
-                runs_remaining = final - r["own_before"]
-                obs_rows.append({
-                    "game_id": game_id,
-                    "season_id": game_id.rsplit("-", 1)[0],
-                    "half": half, "inning": (half + 1) // 2,
-                    "outs": as_int(r["outs"]), "bases": as_int(r["bases"]),
-                    "runs_remaining": runs_remaining,
-                    "half_complete": bool(complete),
-                    "final_source": final_source,
-                    "result": r["result"],
-                    "pitchCodes": r["pitchCodes"],
-                    "record_type": r["record_type"],
-                    "runs_after": runs_after,
-                    "runs_on_play": runs_remaining - runs_after,
-                    "next_outs": next_outs, "next_bases": next_bases,
-                    "next_is_half_end": next_outs is None,
-                })
-
-    return pd.DataFrame(obs_rows), pd.DataFrame(half_rows)
+    return obs
 
 
-def build_source_reference(df):
-    """
-    以資料內來源（Rebas）的 RE 欄位作對照：取資料最後 REFERENCE_WINDOW_DAYS 天、
-    真實打席的 RE 平均。這是來源在資料截止日附近對該狀態的估計值，可追溯。
-    """
-    real = select_real_pa(df)
-    dates = pd.to_datetime(real["date"].astype(str).str[:10], errors="coerce")
-    cutoff = dates.max() - pd.Timedelta(days=REFERENCE_WINDOW_DAYS)
-    late = real[dates >= cutoff].copy()
-    late["RE"] = pd.to_numeric(late["RE"], errors="coerce")
-    late["outs"] = late["outs"].map(as_int)
-    late["bases"] = late["bases"].map(as_int)
-    ref = late.groupby(["outs", "bases"])["RE"].agg(
-        source_RE_ref="mean", source_RE_ref_n="size"
-    ).reset_index()
-    ref.loc[ref["source_RE_ref_n"] < REFERENCE_MIN_N, "source_RE_ref"] = np.nan
-    return ref
+def _agg(df: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+    t = (
+        df.groupby(keys)["runs_remaining"]
+        .agg(n="count", runs_sum="sum", RE="mean", sd="std")
+        .reset_index()
+    )
+    t["se"] = t["sd"] / np.sqrt(t["n"])
+    t["low_sample"] = t["n"] < LOW_SAMPLE
+    return t
 
 
-def compute_re_table(obs, reference=None):
-    """對完整半局的觀察值，依 (outs, bases) 計算 RE。"""
-    valid = obs[obs["half_complete"] & (obs["runs_remaining"] >= 0)]
-    grouped = valid.groupby(["outs", "bases"])["runs_remaining"]
+def compute_re_table(obs: pd.DataFrame) -> pd.DataFrame:
+    valid = obs[obs["valid_for_re"]]
+    t = _agg(valid, ["outs", "bases"])
+    t["state"] = t.apply(lambda r: f"{int(r.outs)} 出局・{BASES_LABEL[int(r.bases)]}", axis=1)
+    return t.sort_values(["bases", "outs"]).reset_index(drop=True)
 
-    table = grouped.agg(
-        n="size", runs_sum="sum", RE="mean", std="std"
-    ).reset_index()
-    table["se"] = table["std"] / np.sqrt(table["n"])
 
-    full = pd.MultiIndex.from_product(
-        [[0, 1, 2], range(8)], names=["outs", "bases"]
-    ).to_frame(index=False)
-    table = full.merge(table, on=["outs", "bases"], how="left")
-    table["n"] = table["n"].fillna(0).astype(int)
-    table["runs_sum"] = table["runs_sum"].fillna(0)
-    table["bases_text"] = table["bases"].map(BASES_TEXT)
+def build_by_season_table(obs: pd.DataFrame) -> pd.DataFrame:
+    valid = obs[obs["valid_for_re"]]
+    return _agg(valid, ["season", "outs", "bases"]).sort_values(["season", "bases", "outs"]).reset_index(drop=True)
 
-    if reference is not None:
-        table = table.merge(reference, on=["outs", "bases"], how="left")
-    else:
-        table["source_RE_ref"] = np.nan
-        table["source_RE_ref_n"] = np.nan
-    table["diff_vs_source_ref"] = table["RE"] - table["source_RE_ref"]
-    table["web_page_RE"] = [
-        WEB_PAGE_RE[b][o] for o, b in zip(table["outs"], table["bases"])
+
+def build_source_reference(obs: pd.DataFrame, days: int = 90, min_n: int = 20) -> pd.DataFrame:
+    """取資料最後 N 天的來源 RE 欄位平均，作為可追溯參考值（時間窗與本專案不同）。"""
+    df = obs.copy()
+    df["src_RE"] = pd.to_numeric(df["src_RE"], errors="coerce")
+    df["dt"] = pd.to_datetime(df["date"], errors="coerce")
+    cutoff = df["dt"].max() - pd.Timedelta(days=days)
+    recent = df[(df["dt"] >= cutoff) & df["src_RE"].notna()]
+    ref = recent.groupby(["outs", "bases"])["src_RE"].agg(src_n="count", src_RE="mean").reset_index()
+    return ref[ref["src_n"] >= min_n]
+
+
+def source_comparison(re_table: pd.DataFrame, obs: pd.DataFrame) -> dict:
+    ref = build_source_reference(obs)
+    m = re_table.merge(ref, on=["outs", "bases"], how="inner")
+    m["diff"] = m["RE"] - m["src_RE"]
+    m["ratio"] = m["RE"] / m["src_RE"]
+    weighted = float((m["RE"] * m["n"]).sum() / (m["src_RE"] * m["n"]).sum())
+    by_season = {}
+    valid = obs[obs["valid_for_re"]].copy()
+    valid["src_RE"] = pd.to_numeric(valid["src_RE"], errors="coerce")
+    for s, sub in valid.groupby("season"):
+        t = _agg(sub, ["outs", "bases"]).merge(ref, on=["outs", "bases"])
+        by_season[int(s)] = float((t["RE"] * t["n"]).sum() / (t["src_RE"] * t["n"]).sum())
+    return {
+        "cells": m[["outs", "bases", "n", "RE", "src_RE", "src_n", "diff", "ratio"]].round(4).to_dict(orient="records"),
+        "all_lower": bool((m["diff"] < 0).all()),
+        "mean_diff": round(float(m["diff"].mean()), 4),
+        "min_diff": round(float(m["diff"].min()), 4),
+        "max_diff": round(float(m["diff"].max()), 4),
+        "weighted_ratio": round(weighted, 4),
+        "cells_ratio_085_095": int(m["ratio"].between(0.85, 0.95).sum()),
+        "by_season_ratio": {k: round(v, 4) for k, v in by_season.items()},
+    }
+
+
+def extra_innings_sensitivity(obs: pd.DataFrame) -> dict:
+    base = compute_re_table(obs).set_index(["outs", "bases"])["RE"]
+    no_extra = compute_re_table(obs[obs["inning"] <= 9]).set_index(["outs", "bases"])["RE"]
+    d = (base - no_extra).abs()
+    return {"max_abs_change": round(float(d.max()), 4), "mean_abs_change": round(float(d.mean()), 4)}
+
+
+def summarize(pa: pd.DataFrame, obs: pd.DataFrame, re_table: pd.DataFrame) -> dict:
+    halves = obs.drop_duplicates("half_id")
+    valid = obs[obs["valid_for_re"]]
+    return {
+        "n_rows_total": int(len(pa)),
+        "n_tiebreak_placeholder": int((pa.record_type == "tiebreak_runner_placeholder").sum()),
+        "n_substitution_only": int((pa.record_type == "substitution_only").sum()),
+        "n_sub_events_only_pa": int(((pa.record_type == "plate_appearance") & (pa.n_non_sub_events == 0)).sum()),
+        "n_raw_observations": int(len(obs)),
+        "n_half_innings": int(len(halves)),
+        "n_incomplete_half_innings": int((~halves["complete"]).sum()),
+        "n_obs_in_incomplete": int((~obs["complete"]).sum()),
+        "n_negative_remaining": int((obs["complete"] & (obs["runs_remaining"] < 0)).sum()),
+        "n_valid_observations": int(len(valid)),
+        "n_baserunning_end_kept": int((valid.record_type == "baserunning_inning_end").sum()),
+        "min_cell_n": int(re_table["n"].min()),
+        "extra_innings_sensitivity": extra_innings_sensitivity(obs),
+        "source_comparison": source_comparison(re_table, obs),
+    }
+
+
+def write_outputs(out_dir: Path, obs, re_table, by_season, summary) -> None:
+    cols = [
+        "game_id", "season", "date", "half_id", "team_side", "batting_team", "pa_index", "inning",
+        "outs", "bases", "bat_score", "fld_score", "score_diff", "batter", "pitcher", "result",
+        "record_type", "pitch_codes", "has_bunt_code", "n_sb", "n_cs", "n_cs_e", "n_po",
+        "end_outs", "end_bases", "final_score", "final_source", "complete", "runs_remaining",
+        "runs_on_play", "runs_after", "next_outs", "next_bases", "next_state", "next_is_half_end",
+        "valid_for_re", "src_RE",
     ]
-    table["note"] = np.where(
-        table["n"] == 0, "無樣本",
-        np.where(table["n"] < SMALL_SAMPLE, f"樣本數 < {SMALL_SAMPLE}", ""),
-    )
-    return table[[
-        "outs", "bases", "bases_text", "n", "runs_sum", "RE", "se",
-        "source_RE_ref", "diff_vs_source_ref", "web_page_RE", "note",
-    ]]
+    atomic_write_csv(out_dir / "re_observations.csv", obs[cols])
+    atomic_write_csv(out_dir / "re_table.csv", re_table.round(4))
+    atomic_write_csv(out_dir / "re_by_season.csv", by_season.round(4))
+    atomic_write_json(out_dir / "re_summary.json", summary)
 
 
-def build_by_season_table(obs):
-    """各季 RE 與樣本數的寬表，另含合併值，方便比較年度差異。"""
-    wide = None
-    for season, sub in sorted(obs.groupby("season_id")):
-        t = compute_re_table(sub)[["outs", "bases", "bases_text", "n", "RE", "se"]]
-        t = t.rename(columns={
-            "n": f"n_{season}", "RE": f"RE_{season}", "se": f"se_{season}"
-        })
-        wide = t if wide is None else wide.merge(
-            t.drop(columns=["bases_text"]), on=["outs", "bases"]
-        )
-    pooled = compute_re_table(obs)[["outs", "bases", "n", "RE", "se"]].rename(
-        columns={"n": "n_pooled", "RE": "RE_pooled", "se": "se_pooled"}
-    )
-    return wide.merge(pooled, on=["outs", "bases"])
-
-
-def write_outputs(items):
-    """
-    先把所有輸出寫成暫存檔，全部成功後才逐一取代正式檔；
-    任何一步寫入失敗，就清除暫存檔，正式檔維持原樣。
-    """
-    staged = []
-    try:
-        for path, write_fn in items:
-            tmp = path.with_name(path.name + ".tmp")
-            write_fn(tmp)
-            staged.append((tmp, path))
-        for tmp, path in staged:
-            os.replace(tmp, path)
-    except Exception:
-        for tmp, _ in staged:
-            tmp.unlink(missing_ok=True)
-        raise
+def run(processed: Path = PROCESSED_DIR) -> dict:
+    pa = pd.read_csv(processed / "plate_appearances_all.csv", keep_default_na=False, na_values=[""])
+    pa["result"] = pa["result"].fillna("")
+    pa["quality_flags"] = pa["quality_flags"].fillna("")
+    obs = build_observations(pa)
+    re_table = compute_re_table(obs)
+    by_season = build_by_season_table(obs)
+    summary = summarize(pa, obs, re_table)
+    write_outputs(processed, obs, re_table, by_season, summary)
+    return summary
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="計算 24 狀態 RE")
-    parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
-    parser.add_argument(
-        "--primary", default="pooled",
-        help='主表範圍："pooled"（預設，所有賽季合併）或某個 seasonId',
-    )
-    parser.add_argument(
-        "--exclude-extra-innings", action="store_true",
-        help="排除第 10 局以後的半局（敏感度檢查用）",
-    )
-    args = parser.parse_args(argv)
-
-    if not args.input.exists():
-        print(f"找不到輸入檔：{args.input}")
-        return 1
-
-    df = pd.read_csv(args.input)
-    needed = ["game_id", "team_side", "inning", "outs", "bases", "awayScores",
-              "homeScores", "endOuts", "endAwayScores", "endHomeScores",
-              "events", "record_type", "result", "pitchCodes"]
-    missing = [c for c in needed if c not in df.columns]
-    if missing:
-        print(f"輸入檔缺少欄位：{missing}")
-        return 1
-
-    obs, halves = build_observations(df)
-    if args.exclude_extra_innings:
-        obs = obs[obs["inning"] < 10]
-
-    seasons = sorted(obs["season_id"].unique())
-    if args.primary != "pooled" and args.primary not in seasons:
-        print(f"找不到主表範圍 {args.primary}；可用：pooled 或 {seasons}")
-        return 1
-
-    reference = build_source_reference(df)
-    primary_obs = obs if args.primary == "pooled" \
-        else obs[obs["season_id"] == args.primary]
-    table = compute_re_table(primary_obs, reference)
-    by_season = build_by_season_table(obs)
-
-    def usable(o):
-        return int((o["half_complete"] & (o["runs_remaining"] >= 0)).sum())
-
-    summary = {
-        "primary": args.primary,
-        "exclude_extra_innings": bool(args.exclude_extra_innings),
-        "seasons": {
-            s: {
-                "games": int(obs[obs["season_id"] == s]["game_id"].nunique()),
-                "observations_used": usable(obs[obs["season_id"] == s]),
-            }
-            for s in seasons
-        },
-        "half_innings": int(len(halves)),
-        "half_innings_excluded_incomplete": int((~halves["complete"]).sum()),
-        "observations_total": int(len(obs)),
-        "observations_used": usable(obs),
-        "observations_negative_runs": int((obs["runs_remaining"] < 0).sum()),
-        "primary_states_with_n_lt_100": int((table["n"] < SMALL_SAMPLE).sum()),
-        "primary_mean_abs_diff_vs_source_ref": round(
-            float(table["diff_vs_source_ref"].abs().mean()), 4
-        ),
-        "primary_mean_diff_vs_source_ref": round(
-            float(table["diff_vs_source_ref"].mean()), 4
-        ),
-        "source_ref_cells_available": int(table["source_RE_ref"].notna().sum()),
-    }
-
-    out = args.output_dir
-    out.mkdir(parents=True, exist_ok=True)
-    try:
-        write_outputs([
-            (out / "re_table.csv",
-             lambda p: table.to_csv(p, index=False, encoding="utf-8-sig")),
-            (out / "re_by_season.csv",
-             lambda p: by_season.to_csv(p, index=False, encoding="utf-8-sig")),
-            (out / "re_observations.csv",
-             lambda p: obs.to_csv(p, index=False, encoding="utf-8-sig")),
-            (out / "re_summary.json",
-             lambda p: p.write_text(
-                 json.dumps(summary, ensure_ascii=False, indent=2),
-                 encoding="utf-8")),
-        ])
-    except PermissionError as error:
-        print(f"寫檔失敗（請關閉正在開啟的檔案）：{error}")
-        return 1
-
-    pd.set_option("display.width", 220)
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
-    print(f"\n主表（{args.primary}）：")
-    print(table.round(3).to_string(index=False))
-    print(f"\n各季比較：")
-    print(by_season.drop(columns=["bases_text"]).round(3).to_string(index=False))
-    print(f"\n已輸出至：{out}")
-    return 0
+    ap = argparse.ArgumentParser(description="計算 24 格 RE")
+    ap.add_argument("--processed-dir", type=Path, default=PROCESSED_DIR)
+    args = ap.parse_args(argv)
+    s = run(args.processed_dir)
+    for k, v in s.items():
+        if k != "source_comparison":
+            print(f"{k:32s} {v}")
+    sc = s["source_comparison"]
+    print("來源 RE 對照：加權比值", sc["weighted_ratio"], "各季", sc["by_season_ratio"])
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
