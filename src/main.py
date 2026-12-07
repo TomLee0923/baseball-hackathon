@@ -1,197 +1,265 @@
+"""步驟 D：FastAPI 服務入口，同時提供網站前端。
+
+啟動：python -m uvicorn main:app --app-dir src
+網站：http://127.0.0.1:8000/        API 文件：http://127.0.0.1:8000/docs
 """
-main.py：階段 D，FastAPI 情境查詢服務。
+from __future__ import annotations
 
-啟動（專案根目錄，已啟用 .venv）：
-    python -m uvicorn main:app --app-dir src --reload
-然後開啟 http://127.0.0.1:8000/docs 操作。
-
-前置：需先執行 python src\\re_engine.py，產生 data\\processed\\re_observations.csv。
-
-設計說明
---------
-- 統計只依「出局數 + 壘況」計算（與 re_table.csv、scenario.py 同口徑）。
-- 局數（inning）與分差（score_diff）僅作情境顯示，不參與計算，回應中會明講。
-- 只呈現歷史統計，不給戰術建議；觸擊比較為歷史相關，非因果。
-"""
-import json
 import sys
 from functools import lru_cache
 from pathlib import Path
 
-import pandas as pd
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, model_validator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import re_engine as R  # noqa: E402
-import scenario as S  # noqa: E402
-
-OBS_PATH = S.DEFAULT_INPUT
-DATA_BASIS = "2023～2025 中華職棒例行賽聯盟平均（Rebas Open Data，ODC-By）"
-SHORT_BASIS = "2023～2025 聯盟平均"
-TOP_TRANSITIONS = 3
-
-if not OBS_PATH.exists():
-    raise RuntimeError(
-        f"找不到 {OBS_PATH}。請先在專案根目錄執行：python src\\re_engine.py"
-    )
-
-OBS = S.read_observations(OBS_PATH)
+import insights  # noqa: E402
+import scenario as sc  # noqa: E402
+import tactics  # noqa: E402
+import win_prob as wp  # noqa: E402
+import wp_tactics  # noqa: E402
+from common import FRONTEND_DIR, bases_code, state_label  # noqa: E402
 
 app = FastAPI(
-    title="棒球情境分析 API",
-    description=(
-        "輸入比賽情境，回傳該狀態的歷史 RE、樣本數與打席結果分布。\n\n"
-        f"資料基礎：{DATA_BASIS}。\n\n"
-        "**局數與分差僅作情境顯示，不參與計算。** 所有數字皆為歷史相關，不是因果，"
-        "也不是戰術建議。"
-    ),
-    version="0.1.0",
+    title="戰術決策計算機 API",
+    description="中職 2023–2025 例行賽 1,020 場｜得分期望值、情境分析與戰術比較。資料：Rebas 野球革命 Open Data（ODC-By）",
+    version="1.0.0",
 )
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def revalidate_frontend(request, call_next):
+    """網站頁面與 assets 每次都向伺服器確認版本（有 ETag，沒更新時只回 304），避免更新後還看到舊版。"""
+    response = await call_next(request)
+    if not request.url.path.startswith("/api"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
+
+class FilterInput(BaseModel):
+    inning_min: int | None = Field(None, ge=1, le=20)
+    inning_max: int | None = Field(None, ge=1, le=20)
+    diff_min: int | None = Field(None, ge=-30, le=30, description="進攻方分差下限（負值代表落後）")
+    diff_max: int | None = Field(None, ge=-30, le=30)
+    seasons: list[int] = Field(default_factory=list)
+
+    def to_filters(self) -> sc.Filters:
+        return sc.Filters(self.inning_min, self.inning_max, self.diff_min, self.diff_max, self.seasons)
 
 
 class ScenarioRequest(BaseModel):
-    inning: int = Field(..., ge=1, le=20, description="局數（僅作情境顯示）")
-    score_diff: int = Field(
-        ..., ge=-30, le=30,
-        description="分差＝我方得分 − 對手得分，落後為負（僅作情境顯示）",
-    )
-    outs: int = Field(..., ge=0, le=2, description="出局數（0～2）")
-    runner_on_first: bool = Field(False, description="一壘有人")
-    runner_on_second: bool = Field(False, description="二壘有人")
-    runner_on_third: bool = Field(False, description="三壘有人")
+    inning: int = Field(8, ge=1, le=20, description="局數（目前只用於描述與選用的條件篩選）")
+    score_diff: int = Field(-1, ge=-30, le=30, description="我方得分 − 對手得分；負值代表落後")
+    half: str = Field("top", pattern="^(top|bottom)$", description="top = 上半（我方是客隊）、bottom = 下半（我方是主隊）；勝率模型使用")
+    tiebreak: bool = Field(True, description="是否採第 10 局起突破僵局（2024 年起規則）；勝率模型使用")
+    outs: int = Field(0, ge=0, le=2)
+    runner_on_first: bool = True
+    runner_on_second: bool = False
+    runner_on_third: bool = False
+    filters: FilterInput | None = None
 
-    model_config = {
-        "json_schema_extra": {
-            "examples": [{
-                "inning": 8, "score_diff": -1, "outs": 0,
-                "runner_on_first": True,
-                "runner_on_second": False, "runner_on_third": False,
-            }]
-        }
+    @model_validator(mode="after")
+    def _check(self):
+        f = self.filters
+        if f and f.inning_min and f.inning_max and f.inning_min > f.inning_max:
+            raise ValueError("inning_min 不可大於 inning_max")
+        if f and f.diff_min is not None and f.diff_max is not None and f.diff_min > f.diff_max:
+            raise ValueError("diff_min 不可大於 diff_max")
+        if self.inning > 12:
+            raise ValueError("中職例行賽最多 12 局")
+        return self
+
+    @property
+    def half_code(self) -> int:
+        return wp.TOP if self.half == "top" else wp.BOTTOM
+
+    @property
+    def bases(self) -> int:
+        return bases_code(self.runner_on_first, self.runner_on_second, self.runner_on_third)
+
+
+def context(req: ScenarioRequest) -> dict:
+    diff = req.score_diff
+    diff_txt = "同分" if diff == 0 else (f"領先 {diff} 分" if diff > 0 else f"落後 {-diff} 分")
+    return {
+        "inning": req.inning,
+        "score_diff": diff,
+        "description": f"第 {req.inning} 局{wp.HALF_LABEL[req.half_code]}・{diff_txt}・{state_label(req.outs, req.bases)}",
+        "half": req.half,
+        "used_in_calculation": False,
+        "note": "局數與分差不參與 RE 主值計算（只用於勝率模型）；勾選「條件篩選」時另外用於描述性子集合。",
     }
 
-    def bases_code(self):
-        """壘況編碼：一壘 +1、二壘 +2、三壘 +4（與 Rebas 定義相同）。"""
-        return (
-            int(self.runner_on_first)
-            + 2 * int(self.runner_on_second)
-            + 4 * int(self.runner_on_third)
-        )
 
-
-def records(df):
-    """DataFrame → 可 JSON 序列化的 list[dict]（NaN → null，numpy 型別 → 原生型別）。"""
-    return json.loads(df.to_json(orient="records", force_ascii=False))
-
-
-@lru_cache(maxsize=24)
-def cached_analysis(outs, bases):
-    return S.analyze(OBS, outs, bases)
-
-
-@lru_cache(maxsize=1)
-def cached_re_table():
-    table = R.compute_re_table(OBS)
-    return table[["outs", "bases", "bases_text", "n", "RE", "se", "note"]]
-
-
-def build_interpretation(req, result):
-    s = result["summary"]
-    label = s["state"]["label"]
-    scope = result["scope"].iloc[0]
-    cat = result["by_category"]
-    bunt = result["bunt_compare"]
-    diff_text = "平手" if req.score_diff == 0 else (
-        f"領先 {req.score_diff} 分" if req.score_diff > 0
-        else f"落後 {-req.score_diff} 分"
-    )
+def interpretation(res: dict) -> list[str]:
+    re_ = res["run_expectancy"]
     lines = [
-        f"歷史上（{SHORT_BASIS}），從「{label}」開始，該半局平均還能得 "
-        f"{scope['RE']:.2f} 分（樣本 {int(scope['n']):,}、標準誤 {scope['se']:.3f}）。",
-        f"你輸入的情境為第 {req.inning} 局、{diff_text}；"
-        "目前統計不依局數與分差分組，這兩項只作情境顯示。",
+        f"在 {res['state']['label']} 時，歷史上這個半局從現在到結束平均還能得到約 {re_['mean']:.2f} 分（{re_['n']:,} 次樣本，標準誤 {re_['se']:.3f}）。",
+        f"這不是「{re_['mean']:.0%} 機率得分」，也不是每次都會得到 {re_['mean']:.2f} 分。",
     ]
-    if int(scope["n"]) < R.SMALL_SAMPLE:
-        lines.append(f"注意：此狀態樣本數不足 {R.SMALL_SAMPLE}，數字不穩定。")
-
-    top = cat.iloc[0]
-    lines.append(
-        f"最常見的打席結果類別是「{top['category']}」"
-        f"（{top['pct'] * 100:.1f}%，{int(top['n']):,} 筆）。"
-    )
-
-    with_code, without_code, diff = bunt.iloc[0], bunt.iloc[1], bunt.iloc[2]
-    if diff["note"] == "資料不足":
+    if res["outcomes"]:
+        top = res["outcomes"][0]
+        lines.append(f"最常見的結果是「{top['category']}」，占 {top['pct']:.1%}（{top['n']:,} 筆）。")
+    bc = res["bunt_comparison"]
+    if bc["diff"] is not None:
         lines.append(
-            f"觸擊比較：有觸擊代碼的打席僅 {int(with_code['n'])} 筆，樣本不足"
-            f"（需 ≥ {S.MIN_N}），不做比較。"
-        )
-    else:
-        lines.append(
-            f"觸擊比較：有觸擊代碼 {int(with_code['n'])} 筆，從打席開始算平均剩餘得分 "
-            f"{with_code['mean_runs_remaining']:.3f}；未偵測到者 "
-            f"{int(without_code['n'])} 筆，{without_code['mean_runs_remaining']:.3f}；"
-            f"差 {diff['mean_runs_remaining']:+.3f}（標準誤 {diff['se_runs_remaining']:.3f}），"
-            f"{diff['note']}。這是歷史相關，不是觸擊好壞的結論。"
+            f"有觸擊代碼的打席平均 {bc['with_bunt_code']['mean']:.3f} 分，其他打席 {bc['without_bunt_code']['mean']:.3f} 分，差 {bc['diff']:+.3f}"
+            f"（約 {abs(bc['z']):.1f} 個標準誤）。這是歷史描述，含選擇偏誤，不是短打的因果效果。"
         )
     return lines
 
 
-@app.get("/", summary="資料與口徑說明")
-def meta():
-    return {
-        "data_basis": DATA_BASIS,
-        "games": int(OBS["game_id"].nunique()),
-        "observations": int(len(OBS)),
-        "seasons": sorted(OBS["season_id"].unique().tolist()),
-        "state_definition": "真實打席開始前的 (出局數, 壘況)；bases 編碼：一壘+1、二壘+2、三壘+4",
-        "RE_definition": "從該狀態開始，該半局剩餘得分的歷史平均",
-        "used_in_calculation": ["outs", "bases"],
-        "display_only": ["inning", "score_diff"],
-        "docs": "/docs",
-    }
+CAVEATS = [
+    "RE 是半局平均得分，不是勝率；勝率請看「勝率」區塊（另一個模型，假設兩隊都是聯盟平均）。",
+    "標準誤假設觀察互相獨立；同半局打席彼此相關，實際不確定性可能更大。",
+    "觸擊代碼只代表記錄到觸擊動作，不代表戰術意圖或成功。",
+    "資料為 2023–2025 中職例行賽，不含季後賽；跨年度賽制略有差異。",
+]
 
 
-@app.get("/re-table", summary="24 格 RE 主表（三季合併）")
-def re_table():
-    return {"data_basis": DATA_BASIS, "table": records(cached_re_table())}
+@lru_cache(maxsize=24)
+def _scenario_cached(outs: int, bases: int) -> dict:
+    return sc.analyze(outs, bases)
 
 
-@app.post("/scenario", summary="輸入情境，回傳 RE、樣本數與結果分布")
-def scenario(req: ScenarioRequest):
-    outs, bases = req.outs, req.bases_code()
-    try:
-        result = cached_analysis(outs, bases)
-    except Exception as error:  # 不應發生；保留訊息方便除錯
-        raise HTTPException(status_code=500, detail=f"分析失敗：{error}")
+@lru_cache(maxsize=24)
+def _tactics_cached(outs: int, bases: int) -> dict:
+    return tactics.compare(outs, bases)
 
-    summary = result["summary"]
-    return {
-        "input": req.model_dump(),
-        "state": summary["state"],
-        "context": {
-            "inning": req.inning,
-            "score_diff": req.score_diff,
-            "used_in_calculation": False,
-            "note": "局數與分差僅作情境顯示；統計只依出局數與壘況。",
-        },
-        "data_basis": DATA_BASIS,
-        "run_expectancy": records(result["scope"]),
-        "outcomes": records(result["by_category"]),
-        "transitions": {
-            category: records(group.head(TOP_TRANSITIONS)[["next_state", "n", "pct_in_category"]])
-            for category, group in result["transitions"].groupby("category", sort=False)
-        },
-        "bunt_comparison": records(result["bunt_compare"]),
-        "bunt_attempt_results": records(result["bunt_by_result"]),
-        "interpretation": build_interpretation(req, result),
-        "sample": {
-            "observations_used": summary["observations_used"],
-            "excluded_incomplete_half": summary["excluded_incomplete_half"],
-            "min_n_for_conclusion": summary["min_n_for_conclusion"],
-            "other_category_results": summary["other_category_results"],
-        },
-        "caveats": summary["caveats"],
-    }
+
+# ---------- API ----------
+@app.get("/api/health", tags=["系統"])
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/api/meta", tags=["資料"], summary="資料範圍、對帳漏斗與計算口徑")
+def api_meta():
+    return insights.meta()
+
+
+@app.get("/api/re-table", tags=["RE"], summary="24 格 RE 主表（含各季）")
+def api_re_table():
+    return insights.re_table()
+
+
+@app.post("/api/scenario", tags=["情境"], summary="輸入比賽情境，回傳 RE、結果分布、狀態轉移與觸擊比較")
+def api_scenario(req: ScenarioRequest):
+    f = req.filters.to_filters() if req.filters else None
+    res = dict(sc.analyze(req.outs, req.bases, f) if f and f.active else _scenario_cached(req.outs, req.bases))
+    res["context"] = context(req)
+    res["interpretation"] = interpretation(res)
+    res["caveats"] = CAVEATS
+    return res
+
+
+@app.post("/api/tactics", tags=["戰術比較"], summary="正常打擊／短打／盜壘在同一局面下的比較")
+def api_tactics(req: ScenarioRequest):
+    f = req.filters.to_filters() if req.filters else None
+    res = dict(tactics.compare(req.outs, req.bases, f) if f and f.active else _tactics_cached(req.outs, req.bases))
+    res["context"] = context(req)
+    return res
+
+
+@lru_cache(maxsize=2048)
+def _wp_cached(inning: int, half: int, outs: int, bases: int, diff: int, tiebreak: bool) -> dict:
+    return wp_tactics.compare(inning, half, outs, bases, diff, tiebreak)
+
+
+@app.post("/api/win-prob", tags=["勝率"], summary="輸入局數、上下半局、分差與局面，回傳勝／和／敗機率與戰術的勝率損益兩平")
+def api_win_prob(req: ScenarioRequest):
+    if req.half_code == wp.BOTTOM and req.inning >= 9 and req.score_diff > 0:
+        raise HTTPException(422, "第 9 局起下半局主隊已領先，比賽已經結束")
+    res = dict(_wp_cached(req.inning, req.half_code, req.outs, req.bases, req.score_diff, req.tiebreak))
+    res["description"] = context(req)["description"]
+    return res
+
+
+@app.get("/api/wp-table", tags=["勝率"], summary="指定局面下，各局數 × 分差的攻擊方勝率")
+def api_wp_table(half: str = Query("top", pattern="^(top|bottom)$"), outs: int = Query(0, ge=0, le=2),
+                 bases: int = Query(0, ge=0, le=7), tiebreak: bool = True):
+    return _wp_table_cached(half, outs, bases, tiebreak)
+
+
+@lru_cache(maxsize=96)
+def _wp_table_cached(half: str, outs: int, bases: int, tiebreak: bool) -> dict:
+    return wp.wp_grid(wp.TOP if half == "top" else wp.BOTTOM, outs, bases, tiebreak=tiebreak)
+
+
+@app.get("/api/wp-steal-grid", tags=["勝率"], summary="一壘有人盜二壘：晚局各比分的勝率損益兩平 vs RE 損益兩平")
+def api_wp_steal_grid():
+    return _steal_grid_cached()
+
+
+@lru_cache(maxsize=1)
+def _steal_grid_cached() -> dict:
+    return wp_tactics.steal_breakeven_grid()
+
+
+@app.get("/api/wp-validation", tags=["勝率"], summary="勝率模型的方法、交叉驗證、校準與和局檢查")
+def api_wp_validation():
+    return insights.wp_summary()
+
+
+@app.get("/api/breakeven", tags=["戰術比較"], summary="任意狀態轉移的損益兩平成功率")
+def api_breakeven(
+    outs: int = Query(..., ge=0, le=2), bases: int = Query(..., ge=0, le=7),
+    success_outs: int = Query(..., ge=0, le=3), success_bases: int = Query(..., ge=0, le=7), success_runs: int = Query(0, ge=0, le=4),
+    fail_outs: int = Query(..., ge=0, le=3), fail_bases: int = Query(..., ge=0, le=7),
+):
+    lk = sc.re_lookup_all()
+    v0 = tactics.re_value(lk, outs, bases)
+    vs = tactics.re_value(lk, success_outs, success_bases) + success_runs
+    vf = tactics.re_value(lk, fail_outs, fail_bases)
+    if vs == vf:
+        raise HTTPException(422, "成功與失敗狀態價值相同，無法計算門檻")
+    return {"V0": round(v0, 4), "V_success": round(vs, 4), "V_fail": round(vf, 4), "p_star": round((v0 - vf) / (vs - vf), 4)}
+
+
+@app.get("/api/steals", tags=["盜壘"], summary="盜壘事件重建結果與損益兩平比較")
+def api_steals():
+    return insights.steals()
+
+
+@app.get("/api/bunts", tags=["短打"], summary="24 格狀態的觸擊代碼組 vs 其他打席")
+def api_bunts():
+    return insights.bunt_overview()
+
+
+@app.get("/api/quality", tags=["資料"], summary="資料品質、來源 RE 對照與假說登記表")
+def api_quality():
+    return insights.quality()
+
+
+# 與初審提案相容的舊端點
+@app.get("/re-table", include_in_schema=False)
+def legacy_re_table():
+    return api_re_table()
+
+
+@app.post("/scenario", include_in_schema=False)
+def legacy_scenario(req: ScenarioRequest):
+    return api_scenario(req)
+
+
+# ---------- 前端 ----------
+if FRONTEND_DIR.exists():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_DIR / "assets"), name="assets")
+
+    @lru_cache(maxsize=1)
+    def _index_html() -> str:
+        """在 assets 網址後面加上內容雜湊，內容一改網址就變，瀏覽器不會沿用舊檔。"""
+        import hashlib
+        html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+        for name in ("app.js", "styles.css"):
+            h = hashlib.sha1((FRONTEND_DIR / "assets" / name).read_bytes()).hexdigest()[:10]
+            html = html.replace(f"assets/{name}", f"assets/{name}?v={h}")
+        return html
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return HTMLResponse(_index_html(), headers={"Cache-Control": "no-cache"})
