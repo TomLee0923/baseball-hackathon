@@ -368,22 +368,27 @@
     if (!t || !t.available) {
       return decisionCard("bunt", "off", "短打（犧牲觸擊）", "這個局面通常不短打", S.outs === 2 ? "兩出局後打者出局就換邊，犧牲觸擊沒有意義。" : "壘上沒有跑者可以推進。");
     }
-    const sac = t.history.sacrifice;
-    const risk = sac && sac.n ? `但短打不一定成功：歷史上這個局面有短打動作 ${int(sac.n)} 次，記為犧牲觸擊的 ${int(sac.k)} 次（${pct(sac.pct, 0)}）。` : "";
-    let d, unit, line;
-    if (wo && wo.model && wo.model.ideal_delta != null) {
-      d = wo.model.ideal_delta; unit = "wp";
-      const m = wo.model, W0 = w.baseline.W;
-      line = `如果犧牲觸擊成功（${idealText(m)}），贏球機會 <span class="num">${pct(W0, 0)} → ${pct(m.ideal_value, 0)}</span>（${pp(d)}）。`;
-    } else {
-      d = t.model.ideal_vs_state; unit = "re";
-      line = `如果犧牲觸擊成功（變成 ${esc(t.model.ideal_sacrifice_state)}），這半局平均得分 ${sgn(d)} 分。`;
-    }
-    const th = unit === "wp" ? 0.01 : 0.03;
-    const tone = d > th ? "yes" : d < -th ? "no" : "mid";
-    const answer = d > th ? "可以考慮短打" : d < -th ? "不建議短打" : "短打影響不大";
-    const chip = d > th ? "成功的話有幫助" : d < -th ? "成功了也吃虧" : "差不多";
-    return decisionCard("bunt", tone, "短打（犧牲觸擊）", answer, line + risk, chip);
+    const name = t.name;
+    const useWp = wo && wo.model && wo.model.ideal_delta != null;
+    const m = useWp ? wo.model : t.model;
+    const ps = useWp ? m.p_star_wp : m.p_star;
+    const sr = m.success_rate || {};
+    const enough = (sr.n || 0) >= 30;
+    const fmt = (x) => (useWp ? pct(x, 0) : `${f2(x)} 分`);
+    const W0 = useWp ? w.baseline.W : tc.baseline.RE;
+    const sVal = useWp ? m.ideal_value : m.ideal_sacrifice_value;
+    const fVal = m.fail_value;
+    const unit = useWp ? "贏球機會" : "這半局平均得分";
+    const okText = useWp ? idealText(m) : `變成 ${esc(m.ideal_sacrifice_state)}`;
+    const both = `成功（${okText}）：${unit} <span class="num">${fmt(W0)} → ${fmt(sVal)}</span>；失敗（打者出局、跑者沒推進）：<span class="num">→ ${fmt(fVal)}</span>。`;
+    const hist = enough ? `歷史上${BASES[basesCode()]}時短打 ${int(sr.n)} 次：做成犧牲 ${pct(sr.pct_ideal, 0)}，另有 ${pct(sr.pct_better, 0)} 是安打、失誤或保送（比犧牲更好），合計 ${pct(sr.pct, 0)}。`
+      : `歷史上${BASES[basesCode()]}時只有 ${int(sr.n || 0)} 次短打，樣本太少，沒辦法估一般成功率。`;
+    if (ps == null || ps >= 1) return decisionCard("bunt", "no", name, "不建議短打", `就算一定成功，${unit}也不會比正常打擊高。${both}`, "成功了也不划算");
+    if (ps <= 0) return decisionCard("bunt", "yes", name, "可以短打", `就算失敗，${unit}也不會變低。${both}`, "划算");
+    const gap = enough ? sr.pct - ps : 0;
+    const tone = !enough ? "mid" : gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
+    const chip = !enough ? "歷史樣本太少，看打者" : gap > 0.03 ? "一般短打就划算" : gap < -0.03 ? "要比一般短打更穩" : "跟一般短打差不多，看打者";
+    return decisionCard("bunt", tone, name, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span> 才值得`, both + hist, chip);
   }
 
   // ----- win probability (query view) -----
@@ -425,13 +430,19 @@
       return `<div class="tcard off"><h3>短打（犧牲觸擊）</h3><p class="small">兩出局或無人在壘時，通常不是犧牲觸擊的情境。</p>
         <p class="layer">歷史：打完後的平均勝率</p><dl>${histRow("正常打擊", nh)}</dl></div>`;
     }
-    const m = o.model;
-    return `<div class="tcard"><h3>短打（犧牲觸擊）</h3>
-      <p class="layer">理想犧牲（打者出局、跑者各進一壘）</p>
+    const m = o.model, sr = m.success_rate || {};
+    const psTxt = m.p_star_wp == null || m.p_star_wp >= 1 ? "一定成功也不划算" : m.p_star_wp <= 0 ? "失敗也不吃虧" : pct(m.p_star_wp, 0);
+    return `<div class="tcard"><h3>${esc(o.name)}</h3>
+      <p class="layer">損益兩平成功率</p>
+      <dl><dt>以勝率計</dt><dd style="color:var(--orange)">${psTxt}</dd>
+      <dt>歷史：犧牲或更好<br><span class="small">n = ${int(sr.n || 0)}${(sr.n || 0) < 30 ? "・樣本太少" : `・犧牲 ${pct(sr.pct_ideal, 0)}＋更好 ${pct(sr.pct_better, 0)}`}</span></dt><dd>${sr.n ? pct(sr.pct, 0) : "—"}</dd></dl>
+      <p class="layer">成功（打者出局、跑者各進一壘）</p>
       <dl><dt>之後局面</dt><dd style="font-family:var(--text);font-size:13px;font-weight:400">${idealText(m)}</dd>
       <dt>贏球機會</dt><dd>${pct(W0, 1)} → ${pct(m.ideal_value, 1)}</dd>
-      <dt>勝率變化</dt><dd style="color:${m.ideal_delta > 0 ? "var(--orange)" : "var(--slate)"}">${pp(m.ideal_delta)}</dd>
       <dt>得分期望變化</dt><dd>${sgn(m.re_ideal_delta)} 分</dd></dl>
+      <p class="layer">失敗（打者出局、跑者沒推進）</p>
+      <dl><dt>之後局面</dt><dd style="font-family:var(--text);font-size:13px;font-weight:400">${esc(m.fail_state)}</dd>
+      <dt>贏球機會</dt><dd>${pct(W0, 1)} → ${pct(m.fail_value, 1)}</dd></dl>
       <p class="layer">歷史：打完後的平均勝率（含選擇偏誤）</p>
       <dl>${histRow("有觸擊代碼", o.history)}${histRow("正常打擊", nh)}</dl></div>`;
   }

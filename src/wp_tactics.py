@@ -80,17 +80,22 @@ def compare(inning: int, half: int, outs: int, bases: int, score_diff: int, tieb
 
     bunt_ok = outs < 2 and bases != 0
     bunt = expected_value(inning, half, outs, bases, score_diff, "bunt", tiebreak)
-    b = {"key": "bunt", "name": "短打（犧牲觸擊）", "available": bunt_ok,
+    b = {"key": "bunt", "name": tactics.bunt_label(bases), "available": bunt_ok,
          "history": {**bunt, "delta": None if bunt["value"] is None else round(bunt["value"] - W0, 4), "note": note(bunt["n"]),
                      "definition": "此局面有觸擊代碼的打席（含觸擊失敗後改打），打完後的局面換算勝率再平均"}}
     if bunt_ok:
         nb, runs = tactics.advance_all(bases)
         ideal = va(outs + 1, nb, runs)
+        fail = va(outs + 1, bases, 0)
+        ps = tactics.breakeven(W0, ideal, fail)
         re_ideal = tactics.re_value(lookup, outs + 1, nb) + runs
         b["model"] = {"ideal_state": state_label(outs + 1, nb) if outs + 1 < 3 else "半局結束",
                       "ideal_value": round(ideal, 4), "ideal_delta": round(ideal - W0, 4), "ideal_runs": runs,
+                      "fail_state": state_label(outs + 1, bases) if outs + 1 < 3 else "半局結束",
+                      "fail_value": round(fail, 4), "p_star_wp": None if ps is None else round(ps, 4),
+                      "success_rate": tactics.bunt_success_rates()[bases],
                       "re_ideal_delta": round(re_ideal - v0, 4),
-                      "method": "理想犧牲＝打者出局、所有跑者各進一壘"}
+                      "method": "成功＝打者出局、所有跑者各進一壘；失敗＝打者出局、跑者都沒推進；門檻＝損益兩平成功率"}
     options.append(b)
 
     opt = tactics.steal_option(bases)
@@ -153,12 +158,21 @@ def reading(base: dict, options: list[dict]) -> list[str]:
                 tail = f"；歷史成功率 {pu:.0%}，{'高於' if pu > pw else '低於'}門檻"
             lines.append(f"{o['name']}：以勝率計，成功率至少要 {pw:.0%} 才划算{shift}{tail}。")
         if o["key"] == "bunt" and "ideal_delta" in m:
-            d, dr = m["ideal_delta"], m["re_ideal_delta"]
-            lines.append(
-                f"短打：就算犧牲觸擊完全成功（{'三壘跑者回來得分，' if m.get('ideal_runs') else ''}→ {m['ideal_state']}），勝率變化 {d:+.1%}；"
-                f"同一個結果在得分期望上是 {dr:+.3f} 分。"
-                + ("在這個比分下，理想的犧牲觸擊會提高勝率。" if d > 0.002 else "")
-            )
+            d, dr, ps, sr = m["ideal_delta"], m["re_ideal_delta"], m.get("p_star_wp"), m.get("success_rate") or {}
+            head = (f"{o['name']}：完全成功（{'三壘跑者回來得分，' if m.get('ideal_runs') else ''}→ {m['ideal_state']}）勝率變化 {d:+.1%}，"
+                    f"得分期望 {dr:+.3f} 分。")
+            if ps is None or ps >= 1:
+                gate = "就算一定成功，勝率也不會比正常打擊高。"
+            elif ps <= 0:
+                gate = "就算失敗（打者出局、跑者沒推進）勝率也不會變低。"
+            else:
+                gate = f"失敗（打者出局、跑者沒推進）的代價算進來，成功率至少要 {ps:.0%} 才划算"
+                if sr.get("n", 0) >= tactics.MIN_BUNT_N:
+                    gate += (f"；歷史上這個壘況有短打動作的打席，做成犧牲 {sr['pct_ideal']:.0%}、"
+                             f"安打失誤保送等更好的結果 {sr['pct_better']:.0%}，合計約 {sr['pct']:.0%}（{sr['n']} 次）。")
+                else:
+                    gate += f"；這個壘況歷史上只有 {sr.get('n', 0)} 次短打，樣本太少。"
+            lines.append(head + gate)
     lines.append("勝率模型假設兩隊都是聯盟平均，不含投手、打者與跑者個別能力；歷史平均含教練選擇偏誤，不是因果效果。")
     return lines
 
@@ -206,6 +220,8 @@ def static_bundle() -> dict:
             if o < 2 and b != 0:
                 nb, runs = tactics.advance_all(b)
                 st["bunt"] = {"nb": nb, "runs": runs, "ideal_state": state_label(o + 1, nb) if o + 1 < 3 else "半局結束",
+                              "label": tactics.bunt_label(b), "fail_state": state_label(o + 1, b),
+                              "success_rate": tactics.bunt_success_rates()[b],
                               "re_ideal_delta": round(tactics.re_value(lookup, o + 1, nb) + runs - v0, 4)}
             opt = tactics.steal_option(b)
             if opt is not None:

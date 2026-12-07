@@ -21,6 +21,43 @@ from steals import wilson  # noqa: E402
 
 SAC_SUCCESS = {"SH", "SH_FC", "SH_E"}
 MIN_STEAL_N = 30
+MIN_BUNT_N = 30
+
+
+def bunt_label(bases: int) -> str:
+    """三壘有人時，「打者出局、跑者各進一壘」代表三壘跑者回本壘得分，實際上是搶分短打。"""
+    return "搶分短打（三壘跑者衝本壘）" if bases & 4 else "短打（犧牲觸擊）"
+
+
+@lru_cache(maxsize=1)
+def bunt_success_rates() -> dict:
+    """各壘況（0–1 出局）有觸擊代碼的打席中：
+    k_ideal  結果正好是「打者出局、所有跑者各進一壘」（標準犧牲）
+    k_better 沒有出局（短打安打、失誤、保送等），比標準犧牲更好
+    pct      (k_ideal + k_better) / n，和損益兩平成功率比較用
+    觸擊代碼也包含界外觸擊後改打的打席。"""
+    df = read_observations()
+    b = df[df["bunt"] & df["valid_for_re"] & (df["outs"] < 2) & (df["bases"] > 0)]
+    n_outs = b["next_outs"].where(~b["next_is_half_end"], 3).fillna(3).astype(int)
+    n_bases = b["next_bases"].where(~b["next_is_half_end"], 0).fillna(0).astype(int)
+    runs = b["runs_on_play"].fillna(0).astype(int)
+    out = {}
+    for bases in range(1, 8):
+        nb, r = advance_all(bases)
+        m = b["bases"] == bases
+        ideal = m & (n_outs == b["outs"] + 1) & (n_bases == nb) & (runs >= r)
+        better = m & (n_outs == b["outs"])
+        ki, kb, n = int(ideal.sum()), int(better.sum()), int(m.sum())
+        k = ki + kb
+        lo, hi = wilson(k, n)
+        out[bases] = {"k": k, "k_ideal": ki, "k_better": kb, "n": n, "pct": round(k / n, 4) if n else None,
+                      "pct_ideal": round(ki / n, 4) if n else None, "pct_better": round(kb / n, 4) if n else None,
+                      "ci_low": lo, "ci_high": hi}
+    return out
+
+
+def breakeven(v0: float, vs: float, vf: float) -> float | None:
+    return None if vs == vf else (v0 - vf) / (vs - vf)
 
 
 @lru_cache(maxsize=1)
@@ -84,7 +121,7 @@ def bunt_option(state: pd.DataFrame, outs: int, bases: int, lookup: dict, v0: fl
     dp = grp["category"].eq("雙殺／三殺")
     out = {
         "key": "bunt",
-        "name": "短打（犧牲觸擊）",
+        "name": bunt_label(bases),
         "available": outs < 2 and bases != 0,
         "history": {
             **h,
@@ -99,10 +136,16 @@ def bunt_option(state: pd.DataFrame, outs: int, bases: int, lookup: dict, v0: fl
     if out["available"]:
         new_bases, runs = advance_all(bases)
         ideal = re_value(lookup, outs + 1, new_bases) + runs
+        fail = re_value(lookup, outs + 1, bases)
+        ps = breakeven(v0, ideal, fail)
         out["model"] = {
             "ideal_sacrifice_state": state_label(outs + 1, new_bases),
             "ideal_sacrifice_value": round(ideal, 4),
             "ideal_vs_state": round(ideal - v0, 4),
+            "fail_state": state_label(outs + 1, bases),
+            "fail_value": round(fail, 4),
+            "p_star": None if ps is None else round(ps, 4),
+            "success_rate": bunt_success_rates()[bases],
             "expected_runs": h["mean"],
             "method": "理想犧牲＝打者出局、所有跑者各進一壘；其 RE 為短打「最好的一般結果」。實際預期得分採歷史平均。",
         }

@@ -116,9 +116,14 @@
           lines.push(`${o.name}：以勝率計，成功率至少要 ${pct0(pw)} 才划算${shift}${tail}。`);
         }
         if (o.key === "bunt" && m.ideal_delta != null) {
-          const d = m.ideal_delta, dr = m.re_ideal_delta;
-          lines.push(`短打：就算犧牲觸擊完全成功（${m.ideal_runs ? "三壘跑者回來得分，" : ""}→ ${m.ideal_state}），勝率變化 ${signedPct1(d)}；同一個結果在得分期望上是 ${signed3(dr)} 分。` +
-            (d > 0.002 ? "在這個比分下，理想的犧牲觸擊會提高勝率。" : ""));
+          const d = m.ideal_delta, dr = m.re_ideal_delta, ps = m.p_star_wp, sr = m.success_rate || {};
+          const head = `${o.name}：完全成功（${m.ideal_runs ? "三壘跑者回來得分，" : ""}→ ${m.ideal_state}）勝率變化 ${signedPct1(d)}，得分期望 ${signed3(dr)} 分。`;
+          let gate;
+          if (ps == null || ps >= 1) gate = "就算一定成功，勝率也不會比正常打擊高。";
+          else if (ps <= 0) gate = "就算失敗（打者出局、跑者沒推進）勝率也不會變低。";
+          else gate = `失敗（打者出局、跑者沒推進）的代價算進來，成功率至少要 ${pct0(ps)} 才划算` +
+            ((sr.n || 0) >= 30 ? `；歷史上這個壘況有短打動作的打席，做成犧牲 ${pct0(sr.pct_ideal)}、安打失誤保送等更好的結果 ${pct0(sr.pct_better)}，合計約 ${pct0(sr.pct)}（${sr.n} 次）。` : `；這個壘況歷史上只有 ${sr.n || 0} 次短打，樣本太少。`);
+          lines.push(head + gate);
         }
       });
       lines.push("勝率模型假設兩隊都是聯盟平均，不含投手、打者與跑者個別能力；歷史平均含教練選擇偏誤，不是因果效果。");
@@ -138,13 +143,16 @@
           definition: "此局面沒有觸擊代碼、也沒有盜壘的打席，打完後的局面換算勝率再平均" } });
       const buntOk = outs < 2 && bases !== 0;
       const bunt = expectedValue(inning, half, outs, bases, sd, "bunt", tiebreak);
-      const bo = { key: "bunt", name: "短打（犧牲觸擊）", available: buntOk,
+      const bo = { key: "bunt", name: st.bunt ? st.bunt.label : "短打（犧牲觸擊）", available: buntOk,
         history: { ...bunt, delta: bunt.value == null ? null : r4(bunt.value - W0), note: note(bunt.n),
           definition: "此局面有觸擊代碼的打席（含觸擊失敗後改打），打完後的局面換算勝率再平均" } };
       if (buntOk) {
         const ideal = va(outs + 1, st.bunt.nb, st.bunt.runs);
+        const fail = va(outs + 1, bases, 0);
+        const ps = ideal === fail ? null : (W0 - fail) / (ideal - fail);
         bo.model = { ideal_state: st.bunt.ideal_state, ideal_value: r4(ideal), ideal_delta: r4(ideal - W0), ideal_runs: st.bunt.runs,
-          re_ideal_delta: st.bunt.re_ideal_delta, method: "理想犧牲＝打者出局、所有跑者各進一壘" };
+          fail_state: st.bunt.fail_state, fail_value: r4(fail), p_star_wp: ps == null ? null : r4(ps), success_rate: st.bunt.success_rate,
+          re_ideal_delta: st.bunt.re_ideal_delta, method: "成功＝打者出局、所有跑者各進一壘；失敗＝打者出局、跑者都沒推進；門檻＝損益兩平成功率" };
       }
       options.push(bo);
       if (!st.steal) {
