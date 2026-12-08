@@ -1128,23 +1128,32 @@ details.more > summary:hover { color: var(--orange); }
   function stealDecision(w, tc) {
     const t = tc.options.find((x) => x.key === "steal");
     const wo = w ? w.options.find((x) => x.key === "steal") : null;
-    if (!t || !t.available) return decisionCard("steal", "off", "盜壘", "沒有可以盜的壘", "壘上沒有跑者。");
+    const pl = CTX.pl;
+    if (!t || !t.available) return decisionCard("steal", "off", pl && pl.role === "runner" ? "盜壘（陳晨威跑）" : "盜壘", "沒有可以盜的壘",
+      pl && pl.role === "runner" ? "壘上沒有跑者。先在左邊點壘包，放陳晨威上壘。" : "壘上沒有跑者。");
     const ps = wo ? wo.model.p_star_wp : t.model.p_star;
     const lg = t.model.p_used;
     const s = t.history.success;
-    const name = t.name;
-    const pl = CTX.pl;
+    const plRun = pl && pl.role === "runner" && wo && wo.model.p_used_league != null;
+    const plBat = pl && pl.role === "batter" && wo && wo.model.p_star_wp_league != null;
+    const name = t.name + (plRun ? "（陳晨威跑）" : plBat ? "（陳晨威打擊中）" : "");
+    const meLine = plRun ? `陳晨威在這個局面的成功率約 ${pct(wo.model.p_used, 0)}（一般跑者 ${pct(wo.model.p_used_league, 0)}）。` : "";
+    const lgS = plBat ? wo.model.p_star_wp_league : null;
+    const lgTxt = lgS == null ? "" : lgS >= 1 ? "也不划算" : lgS <= 0 ? "都划算" : pct(lgS, 0);
+    const same = lgS != null && ps != null && Math.round(lgS * 100) === Math.round(ps * 100);
+    const batLine = plBat ? (same ? `跑的是一般跑者；陳晨威在打擊會讓被抓的代價變大一點，但這個局面門檻和一般打者在打擊時差不多（${lgTxt}）。`
+      : `跑的是一般跑者；陳晨威在打擊，被抓的代價比較大，一般打者在打擊時門檻是 ${lgTxt}。`) : "";
     if (ps == null) return decisionCard("steal", "off", name, "算不出門檻", "成功和失敗後的局面價值相同。");
-    if (pl && pl.role === "runner" && wo && wo.model.p_used_league != null && ps > 0 && ps < 1) {
+    if (plRun && ps > 0 && ps < 1) {
       const me = wo.model.p_used, st = CTX.prof ? CTX.prof.steal : null;
       const gap2 = me - ps;
       const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
       const chip2 = gap2 > 0.03 ? "陳晨威跑就划算" : gap2 < -0.03 ? "陳晨威也不夠穩" : "差不多，看捕手和投手";
       const why = st ? `陳晨威 2023–2026 盜壘 ${int(st.n)} 次、成功 ${int(st.k)} 次（${pct(st.player_raw, 0)}），往聯盟平均拉回後 ${pct(st.player, 0)}；換算到這個局面約 <b>${pct(me, 0)}</b>，一般跑者 ${pct(wo.model.p_used_league, 0)}。` : "";
-      return decisionCard("steal", tone2, `${name}（陳晨威跑）`, `成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`, why, chip2);
+      return decisionCard("steal", tone2, name, `成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`, why, chip2);
     }
-    if (ps >= 1) return decisionCard("steal", "no", name, "不建議跑", "這個比分下，就算一定成功，贏球機會也不會變高；被抓的代價比較大。", "不划算");
-    if (ps <= 0) return decisionCard("steal", "yes", name, "放心跑", "就算被抓，贏球機會也不會變低。", "划算");
+    if (ps >= 1) return decisionCard("steal", "no", name, "不建議跑", `這個比分下，就算一定成功，贏球機會也不會變高；被抓的代價比較大。${plRun ? meLine + "跑再快也不划算。" : batLine}`, "不划算");
+    if (ps <= 0) return decisionCard("steal", "yes", name, "放心跑", `就算被抓，贏球機會也不會變低。${meLine}${batLine}`, "划算");
     const L = t.history.league_same_target;
     const fewLeague = !(s && s.n >= 30) && (!L || L.n < 30);
     const gap = lg == null || fewLeague ? 0 : lg - ps;
@@ -1153,8 +1162,7 @@ details.more > summary:hover { color: var(--orange); }
     const seen = s && s.n >= 30 ? `歷史上這個局面跑了 ${int(s.n)} 次，成功 ${pct(s.pct, 0)}。`
       : fewLeague ? `四季全聯盟只有 ${int(L ? L.n : 0)} 次${t.model.success_state.includes("得 1 分") ? "盜本壘" : "同類盜壘"}（成功 ${int(L ? L.k : 0)} 次），樣本太少，沒辦法拿來判斷一般跑者的成功率。`
       : `這個局面樣本少，參考全聯盟同類盜壘 ${pct(lg, 0)}。`;
-    const reLine = pl && pl.role === "batter" && wo && wo.model.p_star_wp_league != null
-      ? `陳晨威在打擊，被抓的代價比較大；一般打者在打擊時門檻是 ${pct(wo.model.p_star_wp_league, 0)}。`
+    const reLine = plBat ? batLine
       : wo && t.model.p_star != null ? `只看這半局平均得分的話，門檻是 ${pct(t.model.p_star, 0)}。` : "";
     return decisionCard("steal", tone, name, `跑者成功率要超過 <span class="num">${pct(ps, 0)}</span> 才值得跑`, `${seen}${reLine}`, chip);
   }
@@ -1167,9 +1175,8 @@ details.more > summary:hover { color: var(--orange); }
     const t = tc.options.find((x) => x.key === "bunt");
     const wo = w ? w.options.find((x) => x.key === "bunt") : null;
     if (!t || !t.available) {
-      return decisionCard("bunt", "off", "短打（犧牲觸擊）", "這個局面通常不短打", S.outs === 2 ? "兩出局後打者出局就換邊，犧牲觸擊沒有意義。" : "壘上沒有跑者可以推進。");
+      return decisionCard("bunt", "off", CTX.pl && CTX.pl.role === "batter" ? "短打（陳晨威）" : "短打（犧牲觸擊）", "這個局面通常不短打", S.outs === 2 ? "兩出局後打者出局就換邊，犧牲觸擊沒有意義。" : "壘上沒有跑者可以推進。");
     }
-    const name = t.name;
     const useWp = wo && wo.model && wo.model.ideal_delta != null;
     const m = useWp ? wo.model : t.model;
     const ps = useWp ? m.p_star_wp : m.p_star;
@@ -1182,23 +1189,28 @@ details.more > summary:hover { color: var(--orange); }
     const unit = useWp ? "贏球機會" : "這半局平均得分";
     const okText = useWp ? idealText(m) : `變成 ${esc(m.ideal_sacrifice_state)}`;
     const plB = useWp && CTX.pl && CTX.pl.role === "batter" && m.W_swing != null;
+    const plR = useWp && CTX.pl && CTX.pl.role === "runner";
+    const name = t.name + (plB ? "（陳晨威）" : "");
+    const lgTh = plB ? (m.p_star_wp_league == null || m.p_star_wp_league >= 1 ? "一般打者也不划算" : m.p_star_wp_league <= 0 ? "一般打者失敗也不吃虧" : `一般打者的門檻是 ${pct(m.p_star_wp_league, 0)}`) : "";
+    const meB = plB && m.player_success != null ? `陳晨威自己的短打成功率約 ${pct(m.player_success, 0)}；${lgTh}。` : "";
+    const runNote = plR ? "陳晨威在壘上，這張卡的打者當作一般打者。" : "";
     const both = `${plB ? `不短打、讓陳晨威打：${unit} <span class="num">${fmt(W0)}</span>（一般打者 ${fmt(CTX.pl.W_league)}）。` : ""}成功（${okText}）：${unit} <span class="num">${fmt(W0)} → ${fmt(sVal)}</span>；失敗（打者出局、跑者沒推進）：<span class="num">→ ${fmt(fVal)}</span>。`;
     const hist = enough ? `歷史上${BASES[basesCode()]}時短打 ${int(sr.n)} 次：做成犧牲 ${pct(sr.pct_ideal, 0)}，另有 ${pct(sr.pct_better, 0)} 是安打、失誤或保送（比犧牲更好），合計 ${pct(sr.pct, 0)}。`
       : `歷史上${BASES[basesCode()]}時只有 ${int(sr.n || 0)} 次短打，樣本太少，沒辦法估一般成功率。`;
-    if (ps == null || ps >= 1) return decisionCard("bunt", "no", name, "不建議短打", `就算一定成功，${unit}也不會比${plB ? "讓陳晨威打" : "正常打擊"}高。${both}`, "成功了也不划算");
+    if (ps == null || ps >= 1) return decisionCard("bunt", "no", name, plB ? "不建議短打，讓陳晨威打" : "不建議短打", `就算一定成功，${unit}也不會比${plB ? "讓陳晨威打" : "正常打擊"}高。${both}${meB}${runNote}`, "成功了也不划算");
     if (plB && ps > 0 && m.player_success != null) {
       const bt = CTX.prof ? CTX.prof.bunt : null;
       const gap2 = m.player_success - ps;
       const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
       const chip2 = gap2 > 0.03 ? "陳晨威短打划算" : gap2 < -0.03 ? "讓陳晨威打比較好" : "差不多，看守備站位";
       const hist2 = bt ? `陳晨威 2023–2026 壘上有人時短打 ${int(bt.n)} 次，做成犧牲或更好 ${pct(bt.player_raw, 0)}（聯盟 ${pct(bt.league, 0)}）；往聯盟平均拉回、換算到這個壘況約 <b>${pct(m.player_success, 0)}</b>。一般打者的門檻是 ${pct(m.p_star_wp_league, 0)}。` : "";
-      return decisionCard("bunt", tone2, `${name}（陳晨威）`, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(m.player_success, 0)}</span>`, both + hist2, chip2);
+      return decisionCard("bunt", tone2, name, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(m.player_success, 0)}</span>`, both + hist2, chip2);
     }
-    if (ps <= 0) return decisionCard("bunt", "yes", name, "可以短打", `就算失敗，${unit}也不會變低。${both}`, "划算");
+    if (ps <= 0) return decisionCard("bunt", "yes", name, "可以短打", `就算失敗，${unit}也不會變低。${both}${meB}${runNote}`, "划算");
     const gap = enough ? sr.pct - ps : 0;
     const tone = !enough ? "mid" : gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
     const chip = !enough ? "歷史樣本太少，看打者" : gap > 0.03 ? "一般短打就划算" : gap < -0.03 ? "要比一般短打更穩" : "跟一般短打差不多，看打者";
-    return decisionCard("bunt", tone, name, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span> 才值得`, both + hist, chip);
+    return decisionCard("bunt", tone, name, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span> 才值得`, both + hist + runNote, chip);
   }
 
   // ----- win probability (query view) -----
