@@ -276,7 +276,7 @@
       ${guideBox()}
       <h1 class="situation">第 ${S.inning} 局${halfText(S.half)}，${diffText(S.diff)}，${stateTitle(o, b)}</h1>
       ${gameOver() ? `<div class="callout">第 9 局起下半局主隊已經領先，比賽在這之前就結束了，下面只列這個壘況的一般數字。</div>` : ""}
-      <h2 class="sec">可以怎麼做</h2>
+      <h2 class="sec">該短打嗎？該盜壘嗎？</h2>
       <div class="decide">${stealDecision(wpOk ? wpr : null, tc)}${buntDecision(wpOk ? wpr : null, tc)}</div>
       <p class="basis">${wpOk ? `以「贏球機會」計算，已把局數、上下半局和比分算進去；兩隊都當作聯盟平均水準。${STATIC ? "（離線版：在這台電腦上計算）" : ""}` : STATIC ? "離線版沒有載入勝率資料，上面改用「這半局平均得分」判斷，沒有考慮局數和比分。" : wpr && wpr.error ? esc(wpr.error) : ""}</p>
 
@@ -316,8 +316,8 @@
 
   function guideBox() {
     if (store.get("tdc-guide-seen")) return "";
-    return `<div class="guide" id="guide"><div><b>三個步驟查一個局面</b>
-      <ol><li>在「現在的比賽情況」設定第幾局、上半或下半、比分</li><li>點壘包放跑者，點燈號設定出局數</li><li>下面直接看盜壘、短打划不划算；想看數字再點開「想知道為什麼」</li></ol></div>
+    return `<div class="guide" id="guide"><div><b>這個計算機專門回答兩個問題：現在該不該短打？該不該盜壘？</b>
+      <ol><li>在「現在的比賽情況」設定第幾局、上半或下半、比分</li><li>點壘包放跑者，點燈號設定出局數</li><li>下面直接看盜壘、短打要多少成功率才划算；想看數字再點開「想知道為什麼」</li></ol></div>
       <button type="button" id="guide-x">知道了</button></div>`;
   }
 
