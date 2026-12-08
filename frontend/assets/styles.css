@@ -402,3 +402,9 @@ details.more > summary:hover { color: var(--orange); }
   .panel:has(> .tactic-chart) { overflow-x: auto; }
   .tactic-chart { min-width: 640px; }
 }
+
+/* 特化模式（選手） */
+.mode-box { display: grid; gap: 10px; margin: 12px 0 16px; padding: 12px; border: 1px solid var(--navy-3); border-radius: var(--r-sm); background: var(--navy-2); }
+.seg-dark.three { grid-template-columns: 1fr 1fr 1fr; }
+.mode-tag { display: inline-block; margin-top: 4px; font-size: 12px; font-weight: 700; color: #fff; background: var(--orange); padding: 1px 8px; border-radius: 99px; }
+.callout.player { border-left-color: var(--orange); background: var(--orange-soft); }

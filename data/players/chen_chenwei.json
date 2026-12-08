@@ -1,0 +1,35 @@
+{
+  "id": "chen_chenwei",
+  "name": "陳晨威",
+  "team": "樂天桃猿",
+  "number": 98,
+  "bats": "L",
+  "throws": "R",
+  "position": "中外野",
+  "source_note": "2023–2025 例行賽由逐打席資料（Rebas 野球革命 Open Data，ODC-By）計算；2026 例行賽 Open Data 尚未包含逐打席紀錄，改用 Rebas 球員頁的整季與分項數字（2026-12-08 抄錄）。",
+  "season_2026": {
+    "source": "https://www.rebas.tw/player/xdLku?tab=Box&type=batter（基礎數據、進階數據）與 tab=Splits（慣用手、擊球類型）",
+    "retrieved": "2026-12-08",
+    "box": {"G": 97, "PA": 411, "AB": 368, "H": 112, "2B": 17, "3B": 3, "HR": 6, "BB": 35, "IBB": 2, "HBP": 0,
+            "SO": 35, "SH": 4, "SF": 4, "GIDP": 3, "SB": 23, "CS": 10,
+            "AVG": 0.304, "OBP": 0.361, "SLG": 0.416, "wOBA": 0.370, "wRC+": 131, "RE24": 12.3, "WPA": 1.1},
+    "vs_hand": {
+      "R": {"PA": 320, "AB": 284, "H": 89, "2B": 13, "3B": 3, "HR": 5, "BB": 32, "HBP": 0, "SO": 19, "OPS": 0.814},
+      "L": {"PA": 91, "AB": 84, "H": 23, "2B": 4, "3B": 0, "HR": 1, "BB": 3, "HBP": 0, "SO": 16, "OPS": 0.649}
+    },
+    "batted_ball": {
+      "ground": {"PA": 148, "H": 45},
+      "line": {"PA": 69, "H": 48},
+      "fly": {"PA": 110, "H": 19},
+      "popup": {"PA": 14, "H": 0}
+    },
+    "splits_reference_only": {
+      "note": "以下分項樣本小、年年變動大，只列參考，不進入計算",
+      "by_outs_OPS": {"0": 0.866, "1": 0.901, "2": 0.532},
+      "risp_OPS": 0.698,
+      "home_OPS": 0.871, "away_OPS": 0.685,
+      "times_faced_OPS": {"1": 0.866, "2": 0.772, "3+": 0.563},
+      "close_game_0_2_OPS": 0.859
+    }
+  }
+}

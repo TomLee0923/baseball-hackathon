@@ -161,3 +161,50 @@ def test_frontend_revalidates(client):
     assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
     html = client.get("/").text
     assert "assets/app.js?v=" in html and "assets/styles.css?v=" in html
+
+
+# ---------- 特化模式（陳晨威） ----------
+def test_players_profile_matches_rebas(client):
+    p = client.get("/api/players").json()["players"][0]
+    assert p["name"] == "陳晨威" and p["bats"] == "L"
+    s = {x["season"]: x for x in p["seasons"]}
+    # 逐打席資料算出的三圍要和 Rebas 球員頁一致
+    assert (s[2023]["AVG"], s[2023]["OBP"], s[2023]["SLG"]) == (0.254, 0.318, 0.352)
+    assert (s[2024]["AVG"], s[2024]["OBP"], s[2024]["SLG"]) == (0.295, 0.338, 0.446)
+    assert (s[2025]["AVG"], s[2025]["OBP"], s[2025]["SLG"]) == (0.307, 0.366, 0.411)
+    assert s[2026]["PA"] == 411
+    mix = p["batting"]["mix"]
+    for k in ("any", "R", "L"):
+        assert sum(mix[k]) == pytest.approx(1, abs=1e-4)
+    assert p["batting"]["n_pa"] > 1800
+    assert p["backtest"]["predicted_per_pa"] > 0 and p["backtest"]["actual_per_pa"] > 0
+
+
+def test_league_average_player_changes_nothing():
+    import players
+    import wp_tactics as wt
+    lm = players.profile()["batting"]["league_mix"]
+    for case in [(8, 0, 0, 1, -1), (9, 1, 1, 3, 0), (3, 1, 2, 7, 2)]:
+        d = wt.batter_delta(*case, True, lm, lm, 1.0)
+        assert d["dW"] == pytest.approx(0, abs=1e-12) and d["dRE"] == pytest.approx(0, abs=1e-12)
+
+
+def test_player_mode_win_prob(client):
+    body = {"inning": 9, "half": "bottom", "score_diff": -1, "outs": 0, "runner_on_first": True, "runner_on_second": True}
+    gen = client.post("/api/win-prob", json=body).json()
+    bat = client.post("/api/win-prob", json={**body, "player": "chen_chenwei", "role": "batter"}).json()
+    run = client.post("/api/win-prob", json={**body, "player": "chen_chenwei", "role": "runner"}).json()
+    assert "player" not in gen
+    pl = bat["player"]
+    assert pl["W_player"] > pl["W_league"]  # 他比聯盟平均打者好
+    gb = {o["key"]: o for o in gen["options"]}["bunt"]["model"]
+    bb = {o["key"]: o for o in bat["options"]}["bunt"]["model"]
+    assert bb["p_star_wp"] > gb["p_star_wp"]  # 打者越好，短打門檻越高
+    assert bb["p_star_wp_league"] == gb["p_star_wp"]
+    rs = {o["key"]: o for o in run["options"]}["steal"]["model"]
+    assert rs["p_used"] > rs["p_used_league"]  # 他盜壘比聯盟平均好
+    assert run["baseline"]["W"] == gen["baseline"]["W"]
+    lefty = client.post("/api/win-prob", json={**body, "player": "chen_chenwei", "pitcher_hand": "L"}).json()["player"]
+    righty = client.post("/api/win-prob", json={**body, "player": "chen_chenwei", "pitcher_hand": "R"}).json()["player"]
+    assert righty["dW"] > lefty["dW"]
+    assert client.post("/api/win-prob", json={**body, "player": "nobody"}).status_code == 422

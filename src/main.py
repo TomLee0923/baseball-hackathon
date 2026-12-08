@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, model_validator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import insights  # noqa: E402
+import players  # noqa: E402
 import scenario as sc  # noqa: E402
 import tactics  # noqa: E402
 import win_prob as wp  # noqa: E402
@@ -61,6 +62,9 @@ class ScenarioRequest(BaseModel):
     runner_on_second: bool = False
     runner_on_third: bool = False
     filters: FilterInput | None = None
+    player: str | None = Field(None, description="特化模式的選手代號（目前只有 chen_chenwei）；不填＝通用模式")
+    role: str = Field("batter", pattern="^(batter|runner)$", description="特化模式：選手在打擊區（batter）或是盜壘的跑者（runner）")
+    pitcher_hand: str = Field("any", pattern="^(any|R|L)$", description="特化模式（打者）：對右投 R、對左投 L、不指定 any")
 
     @model_validator(mode="after")
     def _check(self):
@@ -71,6 +75,8 @@ class ScenarioRequest(BaseModel):
             raise ValueError("diff_min 不可大於 diff_max")
         if self.inning > 12:
             raise ValueError("中職例行賽最多 12 局")
+        if self.player is not None and self.player not in players.PLAYER_IDS:
+            raise ValueError(f"沒有這位選手：{self.player}")
         return self
 
     @property
@@ -169,15 +175,17 @@ def api_tactics(req: ScenarioRequest):
 
 
 @lru_cache(maxsize=2048)
-def _wp_cached(inning: int, half: int, outs: int, bases: int, diff: int, tiebreak: bool) -> dict:
-    return wp_tactics.compare(inning, half, outs, bases, diff, tiebreak)
+def _wp_cached(inning: int, half: int, outs: int, bases: int, diff: int, tiebreak: bool,
+               player: str | None = None, role: str = "batter", hand: str = "any") -> dict:
+    return wp_tactics.compare(inning, half, outs, bases, diff, tiebreak, player, role, hand)
 
 
 @app.post("/api/win-prob", tags=["勝率"], summary="輸入局數、上下半局、分差與局面，回傳勝／和／敗機率與戰術的勝率損益兩平")
 def api_win_prob(req: ScenarioRequest):
     if req.half_code == wp.BOTTOM and req.inning >= 9 and req.score_diff > 0:
         raise HTTPException(422, "第 9 局起下半局主隊已領先，比賽已經結束")
-    res = dict(_wp_cached(req.inning, req.half_code, req.outs, req.bases, req.score_diff, req.tiebreak))
+    res = dict(_wp_cached(req.inning, req.half_code, req.outs, req.bases, req.score_diff, req.tiebreak,
+                          req.player, req.role, req.pitcher_hand if req.player else "any"))
     res["description"] = context(req)["description"]
     return res
 
@@ -206,6 +214,19 @@ def _steal_grid_cached() -> dict:
 @app.get("/api/wp-validation", tags=["勝率"], summary="勝率模型的方法、交叉驗證、校準與和局檢查")
 def api_wp_validation():
     return insights.wp_summary()
+
+
+@app.get("/api/players", tags=["特化"], summary="特化模式可選的選手、用到的個人資料與回測")
+def api_players():
+    return _players_cached()
+
+
+@lru_cache(maxsize=1)
+def _players_cached() -> dict:
+    out = players.public_profiles()
+    for p in out["players"]:
+        p["backtest"] = wp_tactics.player_backtest(p["id"])
+    return out
 
 
 @app.get("/api/breakeven", tags=["戰術比較"], summary="任意狀態轉移的損益兩平成功率")
