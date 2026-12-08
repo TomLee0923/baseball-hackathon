@@ -195,7 +195,7 @@
           <label>局數到<input type="number" min="1" max="20" data-f="inningMax" value="${S.f.inningMax}"></label>
           <label>分差從<input type="number" min="-30" max="30" data-f="diffMin" value="${S.f.diffMin}"></label>
           <label>分差到<input type="number" min="-30" max="30" data-f="diffMax" value="${S.f.diffMax}"></label>
-          <div class="wide seasons" role="group" aria-label="賽季">${[2023, 2024, 2025].map((y) => `<label><input type="checkbox" data-season="${y}" ${S.f.seasons.includes(y) ? "checked" : ""}>${y}</label>`).join("")}</div>
+          <div class="wide seasons" role="group" aria-label="賽季">${[2023, 2024, 2025, 2026].map((y) => `<label><input type="checkbox" data-season="${y}" ${S.f.seasons.includes(y) ? "checked" : ""}>${y}</label>`).join("")}</div>
           <div class="wide"><button type="button" class="seg-like" id="f-near" style="background:var(--navy-2);border:1px solid var(--navy-3);color:#fff;border-radius:4px;padding:5px 10px;cursor:pointer;font-size:13px">用現在的局數和比分（前後各差 1）</button></div>
         </div>
       </div>`;
@@ -372,11 +372,11 @@
       <div class="panel table-wrap"><h3>各年度（打擊率／上壘率／長打率）</h3><table><thead><tr><th>年度</th><th class="r">打席</th><th class="r">打擊率</th><th class="r">上壘率</th><th class="r">長打率</th><th class="r">全壘打</th><th>來源</th></tr></thead>
         <tbody>${p.seasons.map((x) => `<tr><td>${x.season}</td><td class="n">${int(x.PA)}</td><td class="n">${f3(x.AVG)}</td><td class="n">${f3(x.OBP)}</td><td class="n">${f3(x.SLG)}</td><td class="n">${x.HR}</td><td class="small">${esc(x.source)}</td></tr>`).join("")}</tbody></table></div>
       <div class="panel table-wrap"><h3>一個打席打出什麼（不含觸擊打席）</h3><table><thead><tr><th>結果</th><th class="r">陳晨威${hk === "any" ? "" : (hk === "R" ? "對右投" : "對左投")}（計算用）</th><th class="r">聯盟平均</th><th class="r">差距</th></tr></thead><tbody>${rows}</tbody></table>
-        <p class="small muted">四季共 ${int(p.batting.n_pa)} 個打席（2023–2025 逐打席 ${int(p.batting.n_pa_hist)}、2026 依 Rebas 整季數字 ${int(p.batting.n_pa_2026)}），再加 ${p.batting.shrink_m} 個「聯盟平均打席」拉回，避免把運氣當成能力。2026 的出局球依他的滾地／飛球比例分成兩類。</p></div>
+        <p class="small muted">2023–2026 四季共 ${int(p.batting.n_pa)} 個打席（逐打席資料），再加 ${p.batting.shrink_m} 個「聯盟平均打席」拉回，避免把運氣當成能力。</p></div>
       ${pl.role === "batter" ? facts : ""}
-      <div class="callout neutral small"><b>模型準不準？</b>在他 2023–2025 實際遇到的 ${int(bt.n)} 個局面，模型預測他每個打席比聯盟平均多貢獻 <b>${f3(bt.predicted_per_pa)}</b> 分，實際是 <b>${f3(bt.actual_per_pa)}</b> 分（合計 ${bt.predicted_total} vs ${bt.actual_total} 分）。${esc(bt.note)}</div>
+      <div class="callout neutral small"><b>模型準不準？</b>在他 2023–2026 實際遇到的 ${int(bt.n)} 個局面，模型預測他每個打席比聯盟平均多貢獻 <b>${f3(bt.predicted_per_pa)}</b> 分，實際是 <b>${f3(bt.actual_per_pa)}</b> 分（合計 ${bt.predicted_total} vs ${bt.actual_total} 分）。${esc(bt.note)}</div>
       <p class="small"><b>沒有拿來計算的：</b></p><ul class="reading">${p.not_used.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
-      <p class="small muted">2026 分項（只列參考）：得點圈 OPS ${f3(p.reference_only.risp_OPS)}、兩出局 ${f3(p.reference_only.by_outs_OPS["2"])}、同場第 3 次對決 ${f3(p.reference_only.times_faced_OPS["3+"])}。${esc(p.source_note)} 2026 來源：${esc(p.source_2026)}。</p>`;
+      <p class="small muted">2026 分項（Rebas 球員頁，只列參考）：得點圈 OPS ${f3(p.reference_only.risp_OPS)}、兩出局 ${f3(p.reference_only.by_outs_OPS["2"])}、同場第 3 次對決 ${f3(p.reference_only.times_faced_OPS["3+"])}。${esc(p.source_note)} 2026 逐打席算出的 ${int(p.check_2026.PA)} 個打席、${f3(p.check_2026.AVG)}/${f3(p.check_2026.OBP)}/${f3(p.check_2026.SLG)} 與 Rebas 球員頁一致。</p>`;
   }
 
   function guideBox() {
@@ -388,7 +388,7 @@
 
   function reDetails(re, seasons) {
     return `<div class="facts" style="margin-top:4px">
-      <div class="fact"><span class="v num">${f3(re.mean)}</span><span class="k">三季平均（分）</span></div>
+      <div class="fact"><span class="v num">${f3(re.mean)}</span><span class="k">四季平均（分）</span></div>
       <div class="fact"><span class="v num">${int(re.n)}</span><span class="k">歷史樣本</span></div>
       <div class="fact"><span class="v num">${f3(re.se)}</span><span class="k">標準誤 ${qTip("平均值大概會差多少。數字越小，平均越可靠。")}</span></div>
       ${seasons.map(([y, v]) => `<div class="fact"><span class="v num">${f3(v.mean)}</span><span class="k">${y} 年（${int(v.n)} 次）</span></div>`).join("")}</div>
@@ -426,7 +426,7 @@
     const tone = fewLeague ? "mid" : gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
     const chip = fewLeague ? "歷史太少人跑，看跑者和捕手" : gap > 0.03 ? "一般跑者就划算" : gap < -0.03 ? "要比一般跑者更會跑" : "跟一般跑者差不多，看人";
     const seen = s && s.n >= 30 ? `歷史上這個局面跑了 ${int(s.n)} 次，成功 ${pct(s.pct, 0)}。`
-      : fewLeague ? `三季全聯盟只有 ${int(L ? L.n : 0)} 次${t.model.success_state.includes("得 1 分") ? "盜本壘" : "同類盜壘"}（成功 ${int(L ? L.k : 0)} 次），樣本太少，沒辦法拿來判斷一般跑者的成功率。`
+      : fewLeague ? `四季全聯盟只有 ${int(L ? L.n : 0)} 次${t.model.success_state.includes("得 1 分") ? "盜本壘" : "同類盜壘"}（成功 ${int(L ? L.k : 0)} 次），樣本太少，沒辦法拿來判斷一般跑者的成功率。`
       : `這個局面樣本少，參考全聯盟同類盜壘 ${pct(lg, 0)}。`;
     const reLine = pl && pl.role === "batter" && wo && wo.model.p_star_wp_league != null
       ? `陳晨威在打擊，被抓的代價比較大；一般打者在打擊時門檻是 ${pct(wo.model.p_star_wp_league, 0)}。`
@@ -466,7 +466,7 @@
       const gap2 = m.player_success - ps;
       const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
       const chip2 = gap2 > 0.03 ? "陳晨威短打划算" : gap2 < -0.03 ? "讓陳晨威打比較好" : "差不多，看守備站位";
-      const hist2 = bt ? `陳晨威 2023–2025 壘上有人時短打 ${int(bt.n)} 次，做成犧牲或更好 ${pct(bt.player_raw, 0)}（聯盟 ${pct(bt.league, 0)}）；往聯盟平均拉回、換算到這個壘況約 <b>${pct(m.player_success, 0)}</b>。一般打者的門檻是 ${pct(m.p_star_wp_league, 0)}。` : "";
+      const hist2 = bt ? `陳晨威 2023–2026 壘上有人時短打 ${int(bt.n)} 次，做成犧牲或更好 ${pct(bt.player_raw, 0)}（聯盟 ${pct(bt.league, 0)}）；往聯盟平均拉回、換算到這個壘況約 <b>${pct(m.player_success, 0)}</b>。一般打者的門檻是 ${pct(m.p_star_wp_league, 0)}。` : "";
       return decisionCard("bunt", tone2, `${name}（陳晨威）`, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(m.player_success, 0)}</span>`, both + hist2, chip2);
     }
     if (ps <= 0) return decisionCard("bunt", "yes", name, "可以短打", `就算失敗，${unit}也不會變低。${both}`, "划算");
@@ -775,12 +775,13 @@
       <h1>24 種局面，這半局平均還能得幾分</h1>
       <p class="lede">出局數 × 壘況，共 24 格。每格是「從這個局面到半局結束，平均還能得幾分」（得分期望值），下方小字是歷史次數。點任一格可以直接看這個局面該怎麼打。</p>
       <p class="keypoint">無人出局、滿壘平均還能得 ${f2(pick(cells["0-7"]).RE)} 分；兩出局後，就算滿壘也只剩 ${f2(pick(cells["2-7"]).RE)} 分。</p>
-      <div class="seg" role="group" aria-label="賽季">${[["all", "三季合併"], ["2023", "2023"], ["2024", "2024"], ["2025", "2025"]].map(([k, l]) =>
+      <div class="seg" role="group" aria-label="賽季">${[["all", "四季合併"], ["2023", "2023"], ["2024", "2024"], ["2025", "2025"], ["2026", "2026"]].map(([k, l]) =>
         `<button type="button" data-season="${k}" aria-pressed="${S.reSeason === k}">${l}</button>`).join("")}</div>
       <div class="panel" style="margin-top:14px"><div class="heat">${grid}</div>
         <div class="bins"><span><i style="background:var(--bin-1)"></i>&lt;0.3</span><span><i style="background:var(--bin-2)"></i>0.3–0.6</span><span><i style="background:var(--bin-3)"></i>0.6–1.0</span><span><i style="background:var(--bin-4)"></i>1.0–1.5</span><span><i style="background:var(--bin-5)"></i>≥1.5 分</span><span>橘框＝目前局面</span></div>
       </div>
-      <div class="callout neutral">樣本最少的一格是 0 出局、三壘有人（n = 187）。各季分開看時樣本會縮小約三分之一，年度間的差異要和標準誤一起看。</div>
+      ${(() => { const all = Object.values(cells).map((c) => c.all || c).filter((c) => c && c.n != null); const mn = all.reduce((x, y) => (y.n < x.n ? y : x), all[0]);
+        return `<div class="callout neutral">樣本最少的一格是${stateTitle(mn.outs, mn.bases)}（n = ${int(mn.n)}）。各季分開看時樣本只有合併的四分之一左右，年度間的差異要和標準誤一起看。</div>`; })()}
       ${footer()}`;
     main.querySelectorAll(".seg button").forEach((btn) => btn.addEventListener("click", () => { S.reSeason = btn.dataset.season; renderRE(); }));
     main.querySelectorAll(".cell").forEach((btn) => btn.addEventListener("click", () => {
@@ -824,7 +825,7 @@
       <h1>盜壘：成功率要多高才划算</h1>
       ${(() => { const r1 = s.classic.find((r) => r.steal === "盜二壘" && r.outs === 1), r2 = s.classic.find((r) => r.steal === "盜二壘" && r.outs === 2);
         return r1 && r2 ? `<p class="keypoint">1 出局時盜二壘成功 ${pct(r1.rate, 0)}，低於門檻 ${pct(r1.p_star, 0)}，是最不划算的時機；2 出局時成功 ${pct(r2.rate, 0)}，高於門檻 ${pct(r2.p_star, 0)}。這裡只看平均得分，晚局比分接近時的門檻請看「勝率表」。</p>` : ""; })()}
-      <p class="lede">三季整體盜壘成功率 ${pct(s.overall_rate)}（${int(c.SB)} ÷ (${int(c.SB)} + ${int(c.CS)} + ${int(c.CS_E)})），幾乎就落在無人出局盜二壘的損益兩平線上。拆開出局數看，結論並不一樣。</p>
+      <p class="lede">四季整體盜壘成功率 ${pct(s.overall_rate)}（${int(c.SB)} ÷ (${int(c.SB)} + ${int(c.CS)} + ${int(c.CS_E)})），幾乎就落在無人出局盜二壘的損益兩平線上。拆開出局數看，結論並不一樣。</p>
       <div class="legend"><span><i class="key-hist"></i>實際成功率（±95% 區間）</span><span><i style="width:3px;height:14px;background:var(--orange)"></i>損益兩平門檻</span></div>
       <div class="panel">${svg}</div>
       <p class="small muted">只列嘗試至少 5 次的情境。門檻用 24 格 RE 推算：p* =（不跑 − 失敗）÷（成功 − 失敗）。未計牽制、暴投與失敗後跑者留壘等分支；成功率只計 SB、CS、CS_E，牽制出局另列。</p>
@@ -1078,7 +1079,7 @@
       <h1>資料從哪裡來、怎麼算</h1>
       <section class="block" style="margin-top:8px"><h2>名詞小抄</h2>
         <dl class="glossary">
-          <dt>得分期望值（RE）</dt><dd>從某個出局數、壘況到這半局結束，歷史上平均還能得幾分。例如 0.81 分，不是 81% 會得分。</dd>
+          <dt>得分期望值（RE）</dt><dd>從某個出局數、壘況到這半局結束，歷史上平均還能得幾分。例如 0.80 分，不是 80% 會得分。</dd>
           <dt>勝率（贏球機會）</dt><dd>從現在的局數、上下半局、比分、出局和壘況打下去，贏球的機會。假設兩隊都是聯盟平均水準。中職有和局，網站上的贏球機會都把和局算半場勝（也叫勝率當量），所以各處的數字可以直接加減比較。</dd>
           <dt>損益兩平（門檻）</dt><dd>盜壘這類有成功有失敗的選擇，成功率至少要多少，嘗試才不會比不做還差。</dd>
           <dt>犧牲觸擊／短打動作</dt><dd>犧牲觸擊是打者出局、換跑者前進。「有短打動作」是投球紀錄裡出現觸擊，包含失敗或改打的情況。</dd>
@@ -1087,7 +1088,7 @@
           <dt>選擇偏誤</dt><dd>教練會挑情況下戰術，所以「有短打的打席得分比較少」不一定是短打造成的。</dd>
         </dl></section>
       <p class="lede">${esc(m.source)}，${esc(m.scope)}：${Object.entries(m.games_by_season).map(([y, n]) => `${y} 年 ${n} 場`).join("、")}，共 ${int(m.n_games)} 場（主隊勝 ${m.game_outcomes.home_win}、客隊勝 ${m.game_outcomes.away_win}、和局 ${m.game_outcomes.tie}）。</p>
-      <section class="block"><h2>從 1,020 場比賽，逐步對帳到 ${int(m.n_valid_observations)} 筆有效觀察</h2>
+      <section class="block"><h2>從 ${int(m.n_games)} 場比賽，逐步對帳到 ${int(m.n_valid_observations)} 筆有效觀察</h2>
         <div class="panel funnel">${funnel}</div>
         <p class="small muted">虛線框為排除量（按比例放大顯示）。只計入打滿三出局的半局；延長賽保留。</p></section>
 
@@ -1129,7 +1130,7 @@
 
   // ---------------- Shell ----------------
   function footer() {
-    return `<footer class="foot">資料：Rebas 野球革命 Open Data（ODC-By）｜中華職棒 2023–2025 例行賽 1,020 場。本站呈現歷史統計與簡化模型，供教練與球迷參考，不替教練做決定。</footer>`;
+    return `<footer class="foot">資料：Rebas 野球革命 Open Data（ODC-By）｜中華職棒 2023–2026 例行賽 1,380 場。本站呈現歷史統計與簡化模型，供教練與球迷參考，不替教練做決定。</footer>`;
   }
   function errorBox(e) {
     return `<div class="error"><b>讀不到分析資料。</b><br>${esc(e.message)}<br><span class="small">請在專案資料夾執行 <code>python -m uvicorn main:app --app-dir src</code> 後，用 http://127.0.0.1:8000 開啟本頁。</span></div>`;

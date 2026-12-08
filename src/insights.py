@@ -38,7 +38,7 @@ def meta() -> dict:
         "title": "戰術決策計算機",
         "source": "Rebas 野球革命 Open Data（ODC-By）",
         "source_url": "https://github.com/rebas-tw/rebas.tw-open-data",
-        "scope": "中華職棒 2023–2025 例行賽",
+        "scope": "中華職棒 2023–2026 例行賽",
         "n_games": imp["n_games"],
         "games_by_season": imp["games_by_season"],
         "game_outcomes": imp["game_outcomes"],
@@ -129,8 +129,8 @@ def hypotheses() -> list[dict]:
          "evidence": "尚未取得來源的計算定義", "next": "對照來源文件，並以來源逐打席欄位推回"},
         {"id": "H3", "status": "觀察", "title": "來源網頁 RE 表 bases = 3、4 兩列可能對調",
          "evidence": "以資料內 RE 欄位為準對照；網頁數值需向來源確認", "next": "向來源確認；本站對照一律使用資料內 RE"},
-        {"id": "H4", "status": "觀察", "title": "2025 年 RE 低於前兩季，原因不明",
-         "evidence": "0 出局一壘有人：2025 為 0.749，2024 為 0.854", "next": "分季檢查得分環境、賽制與樣本"},
+        {"id": "H4", "status": "觀察", "title": "2025、2026 年 RE 低於 2023、2024 年，原因不明",
+         "evidence": "0 出局一壘有人：2023 為 0.823、2024 為 0.854、2025 為 0.749、2026 為 0.760", "next": "分季檢查得分環境、賽制與樣本"},
         {"id": "H5", "status": "已驗證", "title": "PA.bases 是「最後一球之前」的局面，已包含中途盜壘結果",
          "evidence": (
              f"來源 schema 將 outs / bases 定義為「結束打席前」。打席中途有跑壘事件時，PA 局面與前一打席結束局面 99% 以上不同；"

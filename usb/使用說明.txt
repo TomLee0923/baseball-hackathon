@@ -18,4 +18,4 @@
   ・建議展示前先把整個資料夾複製到筆電桌面再執行，比直接從隨身碟執行快。
 
 線上版：https://tactical-decision-calculator.onrender.com
-資料：Rebas 野球革命 Open Data（ODC-By）｜中華職棒 2023–2025 例行賽 1,020 場
+資料：Rebas 野球革命 Open Data（ODC-By）｜中華職棒 2023–2026 例行賽 1,380 場

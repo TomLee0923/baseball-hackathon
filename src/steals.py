@@ -240,7 +240,7 @@ def summarize(ev: pd.DataFrame, re: dict, runner_counts: dict | None = None) -> 
     return {
         "counts": {"SB": sb, "CS": cs, "CS_E": cse, "PO": po},
         "overall_rate": round(sb / (sb + cs + cse), 4),
-        "overall_rate_definition": "SB ÷ (SB + CS + CS_E)，三季所有情境；PO（牽制出局）另計，不在分母內",
+        "overall_rate_definition": "SB ÷ (SB + CS + CS_E)，四季所有情境；PO（牽制出局）另計，不在分母內",
         "overall_rate_with_po": round(sb / (sb + cs + cse + po), 4),
         "n_events": int(len(ev)),
         "status_counts": status,

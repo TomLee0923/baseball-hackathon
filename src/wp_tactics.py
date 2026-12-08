@@ -103,8 +103,8 @@ def batter_delta(inning: int, half: int, outs: int, bases: int, sd: int, tiebrea
 
 @lru_cache(maxsize=None)
 def player_backtest(pid: str = "chen_chenwei") -> dict:
-    """檢查：在他 2023–2025 實際遇到的每個局面，模型預測他比聯盟平均打者多貢獻多少得分期望，
-    和他實際的 RE24（打完後 RE − 打之前 RE ＋ 這個打席得分，三季合併 RE 表）相比。不含觸擊打席。"""
+    """檢查：在他 2023–2026 實際遇到的每個局面，模型預測他比聯盟平均打者多貢獻多少得分期望，
+    和他實際的 RE24（打完後 RE − 打之前 RE ＋ 這個打席得分，四季合併 RE 表）相比。不含觸擊打席。"""
     prof = players.profile(pid)
     lookup = re_lookup_all()
     obs = read_observations()
@@ -123,7 +123,7 @@ def player_backtest(pid: str = "chen_chenwei") -> dict:
     actual = float(me["re24"].mean() - v["re24"].mean())
     return {"n": int(len(me)), "predicted_per_pa": round(pred, 4), "actual_per_pa": round(actual, 4),
             "predicted_total": round(pred * len(me), 1), "actual_total": round(actual * len(me), 1),
-            "note": "實際值＝他的 RE24 平均減聯盟平均（同一張三季 RE 表）。模型略保守：資料往聯盟平均拉回，也沒算他上壘後的跑壘。"}
+            "note": "實際值＝他的 RE24 平均減聯盟平均（同一張四季 RE 表）。模型略保守：資料往聯盟平均拉回，也沒算他上壘後的跑壘。"}
 
 
 def expected_value(inning: int, half: int, outs: int, bases: int, sd: int, kind: str, tiebreak: bool) -> dict:
