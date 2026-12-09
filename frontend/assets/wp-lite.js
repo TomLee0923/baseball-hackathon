@@ -120,8 +120,8 @@
           const head = `${o.name}：完全成功（${m.ideal_runs ? "三壘跑者回來得分，" : ""}→ ${m.ideal_state}）勝率變化 ${signedPct1(d)}，得分期望 ${signed3(dr)} 分。`;
           let gate;
           if (ps == null || ps >= 1) gate = "就算一定成功，勝率也不會比正常打擊高。";
-          else if (ps <= 0) gate = "就算失敗（打者出局、跑者沒推進）勝率也不會變低。";
-          else gate = `失敗（打者出局、跑者沒推進）的代價算進來，成功率至少要 ${pct0(ps)} 才划算` +
+          else if (ps <= 0) gate = "就算失敗（歷史上失敗短打的平均，含雙殺、野選）勝率也不會變低。";
+          else gate = `失敗（歷史上失敗短打的平均，含雙殺、野選）的代價算進來，成功率至少要 ${pct0(ps)} 才划算` +
             ((sr.n || 0) >= 30 ? `；歷史上這個壘況有短打動作的打席，做成犧牲 ${pct0(sr.pct_ideal)}、安打失誤保送等更好的結果 ${pct0(sr.pct_better)}，合計約 ${pct0(sr.pct)}（${sr.n} 次）。` : `；這個壘況歷史上只有 ${sr.n || 0} 次短打，樣本太少。`);
           lines.push(head + gate);
         }
@@ -288,11 +288,18 @@
           definition: "此局面有觸擊代碼的打席（含觸擊失敗後改打），打完後的局面換算勝率再平均" } };
       if (buntOk) {
         const ideal = va(outs + 1, st.bunt.nb, st.bunt.runs);
-        const fail = va(outs + 1, bases, 0);
+        // 失敗＝歷史上失敗短打之後的局面平均（與 wp_tactics.bunt_fail_value 相同）
+        const rows = (B.transitions[`${outs}-${bases}-bunt`] || []).filter(([no, nb, r]) =>
+          !((no === outs + 1 && nb === st.bunt.nb && r >= st.bunt.runs) || no === outs));
+        const failN = rows.reduce((a, x) => a + x[3], 0);
+        const fail = failN < B.MIN_TRANSITIONS ? va(outs + 1, bases, 0)
+          : rows.reduce((a, [no, nb, r, n]) => a + va(no, nb, r) * n, 0) / failN;
         const ps = ideal === fail ? null : (W0 - fail) / (ideal - fail);
+        const fBase = outs + 1 < 3 ? st.bunt.fail_state : "半局結束";
+        const fLabel = failN >= B.MIN_TRANSITIONS ? `歷史上 ${failN} 次失敗短打的平均（多半是${fBase}，也含雙殺、野選）` : `${fBase}（歷史樣本太少，假設打者出局、跑者沒推進）`;
         bo.model = { ideal_state: st.bunt.ideal_state, ideal_value: r4(ideal), ideal_delta: r4(ideal - W0), ideal_runs: st.bunt.runs,
-          fail_state: st.bunt.fail_state, fail_value: r4(fail), p_star_wp: ps == null ? null : r4(ps), success_rate: st.bunt.success_rate,
-          re_ideal_delta: st.bunt.re_ideal_delta, method: "成功＝打者出局、所有跑者各進一壘；失敗＝打者出局、跑者都沒推進；門檻＝損益兩平成功率" };
+          fail_state: fLabel, fail_value: r4(fail), fail_n: failN, p_star_wp: ps == null ? null : r4(ps), success_rate: st.bunt.success_rate,
+          re_ideal_delta: st.bunt.re_ideal_delta, method: "成功＝打者出局、所有跑者各進一壘；失敗＝歷史上這個局面失敗短打（不是犧牲成功、也沒有上壘）之後實際局面的平均，含雙殺、野選；門檻＝損益兩平成功率" };
       }
       options.push(bo);
       if (!st.steal) {

@@ -329,6 +329,32 @@ def apply_player(res: dict, inning: int, half: int, outs: int, bases: int, sd: i
         "個人資料已往聯盟平均拉回，避免把運氣當能力。歷史平均含教練選擇偏誤，不是因果效果。"]
 
 
+def bunt_fail_rows(outs: int, bases: int) -> list[tuple[int, int, int, int]]:
+    """歷史上這個局面「失敗」的短打（不是標準犧牲、也不是沒有出局）之後的 (下一出局數, 下一壘況, 得分, 次數)。"""
+    t = transitions()
+    g = t[(t["outs"] == outs) & (t["bases"] == bases) & (t["kind"] == "bunt")]
+    nb, r = tactics.advance_all(bases)
+    ideal = (g["n_outs"] == outs + 1) & (g["n_bases"] == nb) & (g["runs"] >= r)
+    better = g["n_outs"] == outs
+    f = g[~ideal & ~better]
+    return [tuple(int(x) for x in row) for row in f[["n_outs", "n_bases", "runs", "n"]].values]
+
+
+def bunt_fail_value(inning: int, half: int, outs: int, bases: int, sd: int, tiebreak: bool) -> tuple[float, int]:
+    """失敗後的勝率當量：用歷史上失敗短打之後的局面平均（雙殺、野選等都自動算進去）。
+    樣本少於 MIN_TRANSITIONS 時，退回「打者出局、跑者沒推進」。回傳 (勝率當量, 樣本數)。"""
+    rows = bunt_fail_rows(outs, bases)
+    n = sum(x[3] for x in rows)
+    if n < MIN_TRANSITIONS:
+        return wp.value_after(inning, half, outs + 1, bases, sd, 0, tiebreak), n
+    return sum(wp.value_after(inning, half, o, b, sd, r, tiebreak) * k for o, b, r, k in rows) / n, n
+
+
+def fail_label(outs: int, bases: int, n: int) -> str:
+    base = state_label(outs + 1, bases) if outs + 1 < 3 else "半局結束"
+    return f"歷史上 {n} 次失敗短打的平均（多半是{base}，也含雙殺、野選）" if n >= MIN_TRANSITIONS else f"{base}（歷史樣本太少，假設打者出局、跑者沒推進）"
+
+
 def compare_general(inning: int, half: int, outs: int, bases: int, score_diff: int, tiebreak: bool = True) -> dict:
     if not 0 <= outs <= 2 or not 0 <= bases <= 7:
         raise ValueError("outs 必須為 0–2，bases 必須為 0–7")
@@ -356,16 +382,16 @@ def compare_general(inning: int, half: int, outs: int, bases: int, score_diff: i
     if bunt_ok:
         nb, runs = tactics.advance_all(bases)
         ideal = va(outs + 1, nb, runs)
-        fail = va(outs + 1, bases, 0)
+        fail, fail_n = bunt_fail_value(inning, half, outs, bases, score_diff, tiebreak)
         ps = tactics.breakeven(W0, ideal, fail)
         re_ideal = tactics.re_value(lookup, outs + 1, nb) + runs
         b["model"] = {"ideal_state": state_label(outs + 1, nb) if outs + 1 < 3 else "半局結束",
                       "ideal_value": round(ideal, 4), "ideal_delta": round(ideal - W0, 4), "ideal_runs": runs,
-                      "fail_state": state_label(outs + 1, bases) if outs + 1 < 3 else "半局結束",
-                      "fail_value": round(fail, 4), "p_star_wp": None if ps is None else round(ps, 4),
+                      "fail_state": fail_label(outs, bases, fail_n),
+                      "fail_value": round(fail, 4), "fail_n": fail_n, "p_star_wp": None if ps is None else round(ps, 4),
                       "success_rate": tactics.bunt_success_rates()[bases],
                       "re_ideal_delta": round(re_ideal - v0, 4),
-                      "method": "成功＝打者出局、所有跑者各進一壘；失敗＝打者出局、跑者都沒推進；門檻＝損益兩平成功率"}
+                      "method": "成功＝打者出局、所有跑者各進一壘；失敗＝歷史上這個局面失敗短打（不是犧牲成功、也沒有上壘）之後實際局面的平均，含雙殺、野選；門檻＝損益兩平成功率"}
     options.append(b)
 
     opt = tactics.steal_option(bases)
@@ -434,9 +460,9 @@ def reading(base: dict, options: list[dict]) -> list[str]:
             if ps is None or ps >= 1:
                 gate = "就算一定成功，勝率也不會比正常打擊高。"
             elif ps <= 0:
-                gate = "就算失敗（打者出局、跑者沒推進）勝率也不會變低。"
+                gate = "就算失敗（歷史上失敗短打的平均，含雙殺、野選）勝率也不會變低。"
             else:
-                gate = f"失敗（打者出局、跑者沒推進）的代價算進來，成功率至少要 {ps:.0%} 才划算"
+                gate = f"失敗（歷史上失敗短打的平均，含雙殺、野選）的代價算進來，成功率至少要 {ps:.0%} 才划算"
                 if sr.get("n", 0) >= tactics.MIN_BUNT_N:
                     gate += (f"；歷史上這個壘況有短打動作的打席，做成犧牲 {sr['pct_ideal']:.0%}、"
                              f"安打失誤保送等更好的結果 {sr['pct_better']:.0%}，合計約 {sr['pct']:.0%}（{sr['n']} 次）。")

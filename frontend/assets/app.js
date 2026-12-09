@@ -470,7 +470,7 @@
     const lgTh = plB ? (lgP == null || lgP >= 1 ? "一般打者也不划算" : lgP <= 0 ? "一般打者失敗也不吃虧" : `一般打者的門檻是 ${pct(lgP, 0)}`) : "";
     const meB = plB && m.player_success != null ? `陳晨威自己的短打成功率約 ${pct(m.player_success, 0)}；${lgTh}。` : "";
     const runNote = plR ? "陳晨威在壘上，這張卡的打者當作一般打者。" : "";
-    const both = `${plB ? `不短打、讓陳晨威打：${unit} <span class="num">${fmt(W0)}</span>（一般打者 ${fmt(CTX.pl.W_league)}）。` : ""}成功（${okText}）：${unit} <span class="num">${fmt(W0)} → ${fmt(sVal)}</span>；失敗（打者出局、跑者沒推進）：<span class="num">→ ${fmt(fVal)}</span>。`;
+    const both = `${plB ? `不短打、讓陳晨威打：${unit} <span class="num">${fmt(W0)}</span>（一般打者 ${fmt(CTX.pl.W_league)}）。` : ""}成功（${okText}）：${unit} <span class="num">${fmt(W0)} → ${fmt(sVal)}</span>；${useWp ? "失敗（歷史平均，含雙殺）" : "失敗（打者出局、跑者沒推進）"}：<span class="num">→ ${fmt(fVal)}</span>。`;
     const hist = enough ? `歷史上${BASES[basesCode()]}時短打 ${int(sr.n)} 次：做成犧牲 ${pct(sr.pct_ideal, 0)}，另有 ${pct(sr.pct_better, 0)} 是安打、失誤或保送（比犧牲更好），合計 ${pct(sr.pct, 0)}。`
       : `歷史上${BASES[basesCode()]}時只有 ${int(sr.n || 0)} 次短打，樣本太少，沒辦法估一般成功率。`;
     if (ps == null || ps >= 1) return decisionCard("bunt", "no", name, plB ? "不建議短打，讓陳晨威打" : "不建議短打", `就算一定成功，${unit}也不會比${plB ? "讓陳晨威打" : "正常打擊"}高。${both}${meB}${runNote}`, "成功了也不划算");
@@ -539,7 +539,7 @@
       <dl><dt>之後局面</dt><dd style="font-family:var(--text);font-size:13px;font-weight:400">${idealText(m)}</dd>
       <dt>贏球機會</dt><dd>${pct(W0, 1)} → ${pct(m.ideal_value, 1)}</dd>
       <dt>得分期望變化</dt><dd>${sgn(m.re_ideal_delta)} 分</dd></dl>
-      <p class="layer">失敗（打者出局、跑者沒推進）</p>
+      <p class="layer">失敗（歷史上失敗短打的平均，含雙殺、野選）</p>
       <dl><dt>之後局面</dt><dd style="font-family:var(--text);font-size:13px;font-weight:400">${esc(m.fail_state)}</dd>
       <dt>贏球機會</dt><dd>${pct(W0, 1)} → ${pct(m.fail_value, 1)}</dd></dl>
       <p class="layer">歷史：打完後的平均勝率（含選擇偏誤）</p>
