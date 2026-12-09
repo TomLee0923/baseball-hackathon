@@ -142,7 +142,7 @@
     function runBonus(inning, half, outs, bases, sd, runs, tiebreak, stealOr) {
       if (stealOr === 1 || outs >= 3 || (half === BOTTOM && inning >= 9 && sd + runs > 0)) return [0, 0];
       const st = B.states[`${outs}-${bases}`].steal;
-      if (!st || st.p_used == null) return [0, 0];
+      if (!st || st.p_used == null || st.history.success.n < 30) return [0, 0];
       const pLg = st.p_used, pMe = oddsRatio(pLg, stealOr);
       const W = valueAfter(inning, half, outs, bases, sd, runs, tiebreak);
       const Ws = valueAfter(inning, half, outs, st.success_bases, sd, runs + st.runs, tiebreak);

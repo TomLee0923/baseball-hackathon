@@ -71,11 +71,15 @@ def cat_transitions() -> dict:
 
 @lru_cache(maxsize=None)
 def league_steal_p(outs: int, bases: int) -> float | None:
-    """這個局面（盜壘前）全聯盟的盜壘成功率（樣本不足時用全聯盟同類盜壘），與一般模式相同。"""
+    """這個局面（盜壘前）全聯盟的盜壘成功率；這個局面歷史樣本不足 30 次時回傳 None（不算盜壘價值）。"""
     if outs >= 3 or tactics.steal_option(bases) is None:
         return None
     lookup = re_lookup_all()
-    return tactics.steal_option_eval(outs, bases, lookup, tactics.re_value(lookup, outs, bases), None)["model"]["p_used"]
+    ev = tactics.steal_option_eval(outs, bases, lookup, tactics.re_value(lookup, outs, bases), None)
+    # 這個局面歷史上很少人跑（< 30 次）時，全聯盟成功率是教練挑過時機的結果，不拿來估「隨時都能跑」的價值
+    if ev["history"]["success"]["n"] < tactics.MIN_STEAL_N:
+        return None
+    return ev["model"]["p_used"]
 
 
 RUNNER_CATS = {"BB": (1, 5), "1B": (1, 5), "2B": (2,)}  # 打完後他站上的壘就是「可以盜下一個壘的前導跑者」的情況
