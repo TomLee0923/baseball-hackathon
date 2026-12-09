@@ -184,7 +184,7 @@
           <div class="seg-dark" role="group" aria-labelledby="lab-role"><button type="button" data-role="batter" aria-pressed="${S.role === "batter"}">在打擊區</button><button type="button" data-role="runner" aria-pressed="${S.role === "runner"}">在壘上跑壘</button></div></div>
         ${S.role === "batter" ? `<div class="half-row"><span id="lab-hand">對方投手</span>
           <div class="seg-dark three" role="group" aria-labelledby="lab-hand">${[["any", "不指定"], ["R", "右投"], ["L", "左投"]].map(([k, t]) => `<button type="button" data-hand="${k}" aria-pressed="${S.hand === k}">${t}</button>`).join("")}</div></div>` : ""}
-        <p class="ctx-note">${S.role === "batter" ? "這個打席由陳晨威打：用他 2023–2026 的打擊結果、雙殺比例和短打成功率；壘上跑者當作一般跑者。" : `陳晨威是${b ? "最前面要盜壘的跑者" : "跑者——請先在壘包放跑者"}：盜壘成功率用他自己的；打者當作一般打者。`}</p>` : `<p class="ctx-note">兩隊都當作聯盟平均水準的打者和跑者。</p>`}
+        <p class="ctx-note">${S.role === "batter" ? "這個打席由陳晨威打：用他 2023–2026 的打擊結果、雙殺比例、短打（含短打上壘），以及他上壘後的盜壘能力；壘上其他跑者當作一般跑者。" : `陳晨威是${b ? "最前面要盜壘的跑者" : "跑者——請先在壘包放跑者"}：盜壘成功率用他自己的；打者當作一般打者。`}</p>` : `<p class="ctx-note">兩隊都當作聯盟平均水準的打者和跑者。</p>`}
       </div>
       <div class="filters">
         <label class="switch"><input type="checkbox" id="f-on" ${S.filterOn ? "checked" : ""} ${fd}>
@@ -367,7 +367,7 @@
         <div class="fact"><span class="v num">${f3(hand.L.AVG)}/${f3(hand.L.OBP)}/${f3(hand.L.SLG)}</span><span class="k">對左投（${int(hand.L.n_pa)} 打席，計算用）</span></div>
       </div>
       <p class="small muted">箭頭左邊是他的原始比例，右邊是往聯盟平均拉回後、計算用的數字。觸擊動作的打席共 ${p.bunt.bunt_pa_all} 次，其中 ${p.bunt.bunt_hits} 次是安打。${esc(p.steal.detail)}。</p>`;
-    return `<p class="lede">特化模式只換掉一件事：${pl.role === "batter" ? "<b>這個打席的打者</b>改成陳晨威（用他的打擊結果分布、雙殺比例、短打成功率）" : "<b>盜壘的跑者</b>改成陳晨威（用他的盜壘成功率）"}。其他打者、跑者、投手、守備仍當作聯盟平均。</p>
+    return `<p class="lede">特化模式只換掉一件事：${pl.role === "batter" ? "<b>這個打席的打者</b>改成陳晨威（用他的打擊結果分布、雙殺比例、短打成功率與短打上壘比例，以及他上壘後的盜壘價值）" : "<b>盜壘的跑者</b>改成陳晨威（用他的盜壘成功率）"}。其他打者、跑者、投手、守備仍當作聯盟平均。</p>
       ${pl.role === "runner" ? facts : ""}
       <div class="panel table-wrap"><h3>各年度（打擊率／上壘率／長打率）</h3><table><thead><tr><th>年度</th><th class="r">打席</th><th class="r">打擊率</th><th class="r">上壘率</th><th class="r">長打率</th><th class="r">全壘打</th><th>來源</th></tr></thead>
         <tbody>${p.seasons.map((x) => `<tr><td>${x.season}</td><td class="n">${int(x.PA)}</td><td class="n">${f3(x.AVG)}</td><td class="n">${f3(x.OBP)}</td><td class="n">${f3(x.SLG)}</td><td class="n">${x.HR}</td><td class="small">${esc(x.source)}</td></tr>`).join("")}</tbody></table></div>
@@ -466,7 +466,8 @@
     const plB = useWp && CTX.pl && CTX.pl.role === "batter" && m.W_swing != null;
     const plR = useWp && CTX.pl && CTX.pl.role === "runner";
     const name = t.name + (plB ? "（陳晨威）" : "");
-    const lgTh = plB ? (m.p_star_wp_league == null || m.p_star_wp_league >= 1 ? "一般打者也不划算" : m.p_star_wp_league <= 0 ? "一般打者失敗也不吃虧" : `一般打者的門檻是 ${pct(m.p_star_wp_league, 0)}`) : "";
+    const lgP = plB ? (m.p_star_wp_league_same != null ? m.p_star_wp_league_same : m.p_star_wp_league) : null;
+    const lgTh = plB ? (lgP == null || lgP >= 1 ? "一般打者也不划算" : lgP <= 0 ? "一般打者失敗也不吃虧" : `一般打者的門檻是 ${pct(lgP, 0)}`) : "";
     const meB = plB && m.player_success != null ? `陳晨威自己的短打成功率約 ${pct(m.player_success, 0)}；${lgTh}。` : "";
     const runNote = plR ? "陳晨威在壘上，這張卡的打者當作一般打者。" : "";
     const both = `${plB ? `不短打、讓陳晨威打：${unit} <span class="num">${fmt(W0)}</span>（一般打者 ${fmt(CTX.pl.W_league)}）。` : ""}成功（${okText}）：${unit} <span class="num">${fmt(W0)} → ${fmt(sVal)}</span>；失敗（打者出局、跑者沒推進）：<span class="num">→ ${fmt(fVal)}</span>。`;
@@ -478,8 +479,9 @@
       const gap2 = m.player_success - ps;
       const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
       const chip2 = gap2 > 0.03 ? "陳晨威短打划算" : gap2 < -0.03 ? "讓陳晨威打比較好" : "差不多，看守備站位";
-      const hist2 = bt ? `陳晨威 2023–2026 壘上有人時短打 ${int(bt.n)} 次，做成犧牲或更好 ${pct(bt.player_raw, 0)}（聯盟 ${pct(bt.league, 0)}）；往聯盟平均拉回、換算到這個壘況約 <b>${pct(m.player_success, 0)}</b>。一般打者的門檻是 ${pct(m.p_star_wp_league, 0)}。` : "";
-      return decisionCard("bunt", tone2, name, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(m.player_success, 0)}</span>`, both + hist2, chip2);
+      const hist2 = bt ? `陳晨威 2023–2026 壘上有人時短打 ${int(bt.n)} 次：犧牲 ${int(bt.k_ideal)} 次、短打上壘（安打、失誤、保送）${int(bt.k_better)} 次，合計 ${pct(bt.player_raw, 0)}（聯盟 ${pct(bt.league, 0)}）；往聯盟平均拉回、換算到這個壘況約 <b>${pct(m.player_success, 0)}</b>，其中上壘約 ${pct(m.player_better, 0)}。`
+        + `短打上壘時打者站上一壘、跑者各進一壘，他在一壘還能再盜壘，這些都算進去了。短打的期望贏球機會 <b>${pct(m.W_bunt_player, 1)}</b>，讓他打 ${pct(m.W_swing, 1)}。${lgTh}（同樣算法）。` : "";
+      return decisionCard("bunt", tone2, name, `短打成功率（含短打上壘）要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(m.player_success, 0)}</span>`, both + hist2, chip2);
     }
     if (ps <= 0) return decisionCard("bunt", "yes", name, "可以短打", `就算失敗，${unit}也不會變低。${both}${meB}${runNote}`, "划算");
     const gap = enough ? sr.pct - ps : 0;

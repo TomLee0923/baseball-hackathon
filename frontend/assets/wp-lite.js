@@ -136,7 +136,28 @@
     const clampP = (p) => Math.min(Math.max(p, 1e-6), 1 - 1e-6);
     const oddsRatio = (p, ratio) => { const o = (clampP(p) / (1 - clampP(p))) * ratio; return o / (1 + o); };
     const sgnFixed = (x, d) => `${x < 0 ? "-" : "+"}${Math.abs(x).toFixed(d)}`;
-    function batterDelta(inning, half, outs, bases, sd, tiebreak, mix, lmix, dpRatio) {
+    // 他上壘後（下一位打者打擊時）多出來的盜壘價值；與 wp_tactics.run_bonus 相同
+    const RUNNER_CATS = { BB: [1, 5], "1B": [1, 5], "2B": [2] };
+    const reExact = (o, b) => (o >= 3 ? 0 : B.states[`${o}-${b}`].RE_exact);
+    function runBonus(inning, half, outs, bases, sd, runs, tiebreak, stealOr) {
+      if (stealOr === 1 || outs >= 3 || (half === BOTTOM && inning >= 9 && sd + runs > 0)) return [0, 0];
+      const st = B.states[`${outs}-${bases}`].steal;
+      if (!st || st.p_used == null) return [0, 0];
+      const pLg = st.p_used, pMe = oddsRatio(pLg, stealOr);
+      const W = valueAfter(inning, half, outs, bases, sd, runs, tiebreak);
+      const Ws = valueAfter(inning, half, outs, st.success_bases, sd, runs + st.runs, tiebreak);
+      const Wf = valueAfter(inning, half, outs + 1, st.fail_bases, sd, runs, tiebreak);
+      const R = reExact(outs, bases), Rs = reExact(outs, st.success_bases) + st.runs, Rf = reExact(outs + 1, st.fail_bases);
+      const gain = (p, v, s, f) => Math.max(0, p * s + (1 - p) * f - v);
+      return [gain(pMe, W, Ws, Wf) - gain(pLg, W, Ws, Wf), gain(pMe, R, Rs, Rf) - gain(pLg, R, Rs, Rf)];
+    }
+    function buntSplit(sr, rIdeal, rBetter) {
+      if (!sr || sr.pct_ideal == null) return null;
+      let i = sr.pct_ideal * rIdeal, b = sr.pct_better * rBetter;
+      if (i + b > 0.99) { const k = 0.99 / (i + b); i *= k; b *= k; }
+      return { ideal: i, better: b };
+    }
+    function batterDelta(inning, half, outs, bases, sd, tiebreak, mix, lmix, dpRatio, stealOr = 1) {
       if (outs >= 3 || (half === BOTTOM && inning >= 9 && sd > 0)) return { dW: 0, dRE: 0 };
       let dW = 0, dRE = 0;
       B.cats.forEach((c, i) => {
@@ -147,6 +168,13 @@
         const all = () => true, isDp = (x) => !!x[2], notDp = (x) => !x[2];
         const nAll = cnt(all), wl = sum(all, 0) / nAll, rl = sum(all, 1) / nAll;
         let wpl = wl, rpl = rl;
+        if (RUNNER_CATS[c] && stealOr !== 1) {
+          rows.forEach(([no, nb, r], k) => {
+            if (!RUNNER_CATS[c].includes(nb)) return;
+            const [bw, br] = runBonus(inning, half, no, nb, sd, r, tiebreak, stealOr);
+            wpl += (bw * vals[k][3]) / nAll; rpl += (br * vals[k][3]) / nAll;
+          });
+        }
         const nDp = cnt(isDp);
         if (c === "GB" && nDp > 0 && nDp < nAll) {
           const sL = nDp / nAll, sP = Math.min(0.999, sL * dpRatio);
@@ -161,13 +189,13 @@
     function applyPlayer(res, inning, half, outs, bases, sd, tiebreak, pid, role, hand) {
       const P = B.players[pid];
       if (!P) throw new Error(`沒有這位選手：${pid}`);
-      const nm = P.name, mix = P.mix[hand], lmix = P.league_mix;
+      const nm = P.name, mix = P.mix[hand], lmix = P.league_mix, sOr = P.steal_or;
       const opts = Object.fromEntries(res.options.map((o) => [o.key, o]));
       const W0 = res.baseline.W;
       const info = { id: pid, name: nm, role, role_label: ROLE_LABEL[role], hand, hand_label: HAND_LABEL[hand], W_league: W0 };
       const lines = [];
       if (role === "batter") {
-        const d = batterDelta(inning, half, outs, bases, sd, tiebreak, mix, lmix, P.dp_ratio);
+        const d = batterDelta(inning, half, outs, bases, sd, tiebreak, mix, lmix, P.dp_ratio, sOr);
         const Wb = W0 + d.dW;
         Object.assign(info, { W_player: r4(Wb), dW: r4(d.dW), dRE: r4(d.dRE), RE_player: r4(res.baseline.RE + d.dRE) });
         res.baseline.W_league = W0;
@@ -175,14 +203,27 @@
         lines.push(`換${nm}上來打（${HAND_LABEL[hand]}），和聯盟平均打者相比，贏球機會 ${sgnFixed(d.dW * 100, 1)} 個百分點，這半局得分期望 ${sgnFixed(d.dRE, 3)} 分。`);
         const b = opts.bunt;
         if (b.available && b.model) {
-          const m = b.model, sr = m.success_rate;
-          const ps = m.ideal_value === m.fail_value ? null : (Wb - m.fail_value) / (m.ideal_value - m.fail_value);
-          const pMe = sr && sr.pct ? oddsRatio(sr.pct, P.bunt_or) : null;
+          const m = b.model, sr = m.success_rate, sb = B.states[`${outs}-${bases}`].bunt;
+          const be = (v0, vs, vf) => (vs === vf ? null : (v0 - vf) / (vs - vf));
+          const bs = buntSplit(sr, P.bunt_ratio_ideal, P.bunt_ratio_better);
+          const hb = sb.nb | 1;
+          const Wh = valueAfter(inning, half, outs, hb, sd, sb.runs, tiebreak) + runBonus(inning, half, outs, hb, sd, sb.runs, tiebreak, sOr)[0];
+          const pMe = bs == null ? null : bs.ideal + bs.better;
+          const Wsucc = !pMe ? m.ideal_value : (bs.ideal * m.ideal_value + bs.better * Wh) / pMe;
+          const ps = be(Wb, Wsucc, m.fail_value);
+          const Wbunt = bs == null ? null : bs.ideal * m.ideal_value + bs.better * Wh + (1 - pMe) * m.fail_value;
+          const ls = buntSplit(sr, 1, 1);
+          const WhLg = valueAfter(inning, half, outs, hb, sd, sb.runs, tiebreak);
+          const psLg = ls != null && ls.ideal + ls.better > 0 ? be(W0, (ls.ideal * m.ideal_value + ls.better * WhLg) / (ls.ideal + ls.better), m.fail_value) : null;
           Object.assign(m, { p_star_wp_league: m.p_star_wp, p_star_wp: ps == null ? null : r4(ps), ideal_delta: r4(m.ideal_value - Wb),
-            W_swing: r4(Wb), player_success: pMe == null ? null : r4(pMe) });
+            W_swing: r4(Wb), player_success: pMe == null ? null : r4(pMe),
+            player_ideal: bs == null ? null : r4(bs.ideal), player_better: bs == null ? null : r4(bs.better),
+            W_hit: r4(Wh), W_success_player: r4(Wsucc), W_bunt_player: Wbunt == null ? null : r4(Wbunt),
+            p_star_wp_league_same: psLg == null ? null : r4(psLg) });
           if (ps != null && ps > 0 && ps < 1) {
-            const tail = pMe != null ? `；他自己的短打成功率估計約 ${pct0(pMe)}` : "";
-            lines.push(`${b.name}：不短打、讓${nm}打的贏球機會是 ${pct1(Wb)}，短打成功率要超過 ${pct0(ps)} 才划算（一般打者 ${pct0(m.p_star_wp_league)}）${tail}。`);
+            const tail = pMe != null ? `；他自己的短打成功率估計約 ${pct0(pMe)}（其中短打上壘約 ${pct0(bs.better)}），短打的期望贏球機會 ${pct1(Wbunt)}` : "";
+            const lg = psLg == null || psLg >= 1 ? "一般打者就算全部成功也不划算" : psLg <= 0 ? "一般打者失敗也不吃虧" : `一般打者 ${pct0(psLg)}`;
+            lines.push(`${b.name}：不短打、讓${nm}打的贏球機會是 ${pct1(Wb)}，短打成功率（含短打上壘）要超過 ${pct0(ps)} 才划算（${lg}）${tail}。`);
           } else if (ps != null && ps >= 1) {
             lines.push(`${b.name}：讓${nm}打的贏球機會（${pct1(Wb)}）比短打完全成功還高，不建議短打。`);
           }
@@ -190,8 +231,8 @@
         const s = opts.steal;
         if (s.available) {
           const m = s.model, st = B.states[`${outs}-${bases}`].steal;
-          const ds = batterDelta(inning, half, outs, st.success_bases, sd + st.runs, tiebreak, mix, lmix, P.dp_ratio).dW;
-          const df = batterDelta(inning, half, outs + 1, st.fail_bases, sd, tiebreak, mix, lmix, P.dp_ratio).dW;
+          const ds = batterDelta(inning, half, outs, st.success_bases, sd + st.runs, tiebreak, mix, lmix, P.dp_ratio, sOr).dW;
+          const df = batterDelta(inning, half, outs + 1, st.fail_bases, sd, tiebreak, mix, lmix, P.dp_ratio, sOr).dW;
           const Ws = m.W_success + ds, Wf = m.W_fail + df;
           const pStar = Ws !== Wf ? (Wb - Wf) / (Ws - Wf) : null;
           Object.assign(m, { p_star_wp_league: m.p_star_wp, W_success: r4(Ws), W_fail: r4(Wf), p_star_wp: pStar == null ? null : r4(pStar),
