@@ -254,3 +254,12 @@ def test_bunt_breakeven_and_squeeze_label():
     assert rates[1]["n"] == 1410 and rates[1]["pct_ideal"] == pytest.approx(0.550, abs=0.002)
     assert rates[3]["pct"] == pytest.approx(0.643, abs=0.002)
     assert tactics.bunt_label(7).startswith("搶分短打") and tactics.bunt_label(1) == "短打（犧牲觸擊）"
+
+
+def test_steal_base_p_shrinks_small_samples():
+    from src.wp_tactics import steal_base_p
+    big = {"success": {"k": 30, "n": 40}, "league_same_target": {"k": 70, "n": 100}}
+    assert steal_base_p(big) == 0.75
+    small = {"success": {"k": 1, "n": 3}, "league_same_target": {"k": 63, "n": 91}}
+    p = steal_base_p(small)
+    assert 1 / 3 < p < 63 / 91  # 往局面實際紀錄拉，但仍以聯盟同類為主
