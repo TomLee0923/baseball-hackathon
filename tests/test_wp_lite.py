@@ -30,7 +30,8 @@ def _cases(n=60, seed=7):
 
 def _player_cases():
     rng = random.Random(11)
-    out = []
+    out = [(9, 1, 0, 6, 0, True, "chen_chenwei", "batter", "any"), (9, 1, 0, 2, -1, True, "chen_chenwei", "runner", "any"),
+           (7, 0, 1, 4, -1, True, "chen_chenwei", "batter", "R"), (8, 1, 0, 7, 0, True, "chen_chenwei", "batter", "any")]
     for c in _cases(40, seed=13):
         role = rng.choice(["batter", "runner"])
         out.append((*c, "chen_chenwei", role, rng.choice(["any", "R", "L"]) if role == "batter" else "any"))

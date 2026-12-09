@@ -279,7 +279,7 @@ if FRONTEND_DIR.exists():
         """在 assets 網址後面加上內容雜湊，內容一改網址就變，瀏覽器不會沿用舊檔。"""
         import hashlib
         html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
-        for name in ("app.js", "styles.css"):
+        for name in ("summary.js", "app.js", "styles.css"):
             h = hashlib.sha1((FRONTEND_DIR / "assets" / name).read_bytes()).hexdigest()[:10]
             html = html.replace(f"assets/{name}", f"assets/{name}?v={h}")
         return html

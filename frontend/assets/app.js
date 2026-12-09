@@ -27,6 +27,8 @@
   const f3 = (x) => (x == null ? "—" : Number(x).toFixed(3));
   const f2 = (x) => (x == null ? "—" : Number(x).toFixed(2));
   const pct = (x, d = 1) => (x == null ? "—" : (x * 100).toFixed(d) + "%");
+  // 門檻顯示：超出 0–100% 時不寫成 102% 這種數字
+  const thrPct = (p, d = 0) => (p == null ? "—" : p >= 1 ? "超過 100%" : p <= 0 ? "0%" : pct(p, d));
   const int = (x) => (x == null ? "—" : Number(x).toLocaleString("zh-TW"));
   const sgn = (x, d = 3) => (x == null ? "—" : (x > 0 ? "+" : x < 0 ? "−" : "±") + Math.abs(x).toFixed(d));
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -415,35 +417,25 @@
   // 差距 ≥ 1 個百分點：建議；0.3–1：略好；< 0.3：差不多（仍寫出略高的那個）。
   const leanChip = (gap, yes, no) => (Math.abs(gap) < 0.01 ? "幾乎打平" : gap > 0 ? yes : no);
   function summaryCard(w) {
-    const pl = CTX.pl, W0 = w.baseline.W;
-    const o = Object.fromEntries(w.options.map((x) => [x.key, x]));
-    const cands = [{ key: "normal", label: "正常打擊", v: W0 }];
-    const skipped = [], notes = [];
-    const st = o.steal, bu = o.bunt;
-    if (st && st.available) {
-      const sn = st.history && st.history.success ? st.history.success.n : 0;
-      const sName = st.name.replace(/^.*?(盜[二三本]壘)$/, "$1");
-      const meRun = pl && pl.role === "runner" && st.model.p_used_league != null;
-      if (st.model.expected_value == null) skipped.push("盜壘（歷史樣本太少）");
-      else if (sn >= 30 || meRun) {
-        cands.push({ key: "steal", label: sName, v: st.model.expected_value });
-        if (sn < 30) notes.push(`${sName}在這個局面四季只跑過 ${int(sn)} 次，用他的盜壘能力推估成功率約 ${pct(st.model.p_used, 0)}，假設是挑好時機才跑`);
-      } else skipped.push(`${sName}（這個局面四季只跑過 ${int(sn)} 次，成功率估不準；若照全聯盟同類 ${pct(st.model.p_used, 0)} 去跑，贏球機會約 ${pct(st.model.expected_value, 1)}，僅供參考）`);
-    }
-    if (bu && bu.available && bu.model) {
-      if (bu.model.expected_value != null) cands.push({ key: "bunt", label: "短打", v: bu.model.expected_value });
-      else skipped.push("短打（歷史樣本太少）");
-    }
-    if (cands.length < 2) return "";
-    cands.sort((a, b) => b.v - a.v);
-    const [best, second] = cands, gap = best.v - second.v;
-    const tone = gap >= 0.0095 ? "yes" : gap >= 0.003 ? "mid" : "even";
-    const head = gap >= 0.0095 ? `建議：${best.label}` : gap >= 0.003 ? `建議：${best.label}（略好）` : `${best.label}和${second.label}差不多，略偏${best.label}`;
-    const why = gap >= 0.0095 ? `比第二好的「${second.label}」多 ${(gap * 100).toFixed(1)} 個百分點的贏球機會。`
-      : gap >= 0.003 ? `只比「${second.label}」多 ${(gap * 100).toFixed(1)} 個百分點，差距小，臨場狀況（守備站位、投手、捕手）可以改變結論。`
+    const pl = CTX.pl;
+    const S = window.TacticSummary.summarize(w, pl ? pl.role : null);
+    const { best, second, gap, level } = S;
+    const tone = level === "yes" || level === "only" ? "yes" : level === "lean" ? "mid" : "even";
+    const head = level === "only" || level === "yes" ? `建議：${best.label}` : level === "lean" ? `建議：${best.label}（略好）` : `${best.label}和${second.label}差不多，略偏${best.label}`;
+    const why = level === "only" ? "其他選項歷史樣本太少，沒有可以一起比較的估計。"
+      : level === "yes" ? `比第二好的「${second.label}」多 ${(gap * 100).toFixed(1)} 個百分點的贏球機會。`
+      : level === "lean" ? `只比「${second.label}」多 ${(gap * 100).toFixed(1)} 個百分點，差距小，臨場狀況（守備站位、投手、捕手）可以改變結論。`
       : `兩者相差不到 0.3 個百分點，選哪個都可以。`;
-    const list = cands.map((c) => `${c.label} <span class="num">${pct(c.v, 1)}</span>`).join("｜");
-    return `<div class="summary ${tone}"><p class="sk">現在建議</p><p class="sa">${head}</p><p class="sd">${why}<br>贏球機會：${list}${notes.length ? `<br><span class="muted">注意：${notes.join("、")}</span>` : ""}${skipped.length ? `<br><span class="muted">未列入：${skipped.join("、")}</span>` : ""}</p>
+    const list = S.cands.map((c) => `${c.label} <span class="num">${pct(c.v, 1)}</span>`).join("｜");
+    const noteTxt = S.notes.map((x) => x.who === "runner"
+      ? `${x.label}在這個局面四季只跑過 ${int(x.n)} 次，用他的盜壘能力推估成功率約 ${pct(x.p, 0)}，假設是挑好時機才跑`
+      : `${x.label}在這個壘況四季只有 ${int(x.n)} 次，用他的短打比例推估成功約 ${pct(x.p, 0)}，假設是挑好時機才下`);
+    const skipTxt = S.skipped.map((x) => {
+      const where = x.key === "steal" ? `這個局面四季只跑過 ${int(x.n)} 次${x.leagueN != null ? `，全聯盟也只有 ${int(x.leagueN)} 次` : ""}` : `這個壘況四季只有 ${int(x.n)} 次`;
+      const est = x.v == null || x.p == null ? "" : `；若照${x.key === "steal" ? "全聯盟同類" : "這些歷史"} ${pct(x.p, 0)} 去${x.key === "steal" ? "跑" : "做"}，贏球機會約 ${pct(x.v, 1)}，僅供參考`;
+      return `${x.label}（${where}，成功率估不準${est}）`;
+    });
+    return `<div class="summary ${tone}"><p class="sk">現在建議</p><p class="sa">${head}</p><p class="sd">${why}<br>贏球機會：${list}${noteTxt.length ? `<br><span class="muted">注意：${noteTxt.join("；")}</span>` : ""}${skipTxt.length ? `<br><span class="muted">未列入：${skipTxt.join("、")}</span>` : ""}</p>
       <p class="sn">短打、盜壘用${pl ? (pl.role === "batter" ? "陳晨威自己的短打比例、一般跑者的盜壘成功率" : "陳晨威的盜壘成功率、歷史短打成功率") : "歷史成功率"}去試，算出平均的贏球機會。</p></div>`;
   }
 
@@ -478,9 +470,9 @@
       const chip2 = gap2 > 0.03 ? "他跑就划算" : gap2 < -0.03 ? "他跑也不划算" : leanChip(gap2, "略划算", "略不划算");
       const why = st ? `他四季盜壘 ${int(st.k)}/${int(st.n)}，拉回後 ${pct(st.player, 0)}；這個局面約 ${pct(me, 0)}，一般跑者 ${pct(wo.model.p_used_league, 0)}。` : "";
       if (!(s && s.n >= 30)) return decisionCard("steal", tone2, name,
-        `成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`,
+        `成功率要超過 <span class="num">${thrPct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`,
         `這個局面四季只跑過 ${int(s ? s.n : 0)} 次（成功 ${int(s ? s.k : 0)} 次），所以先用全聯盟同類盜壘 ${pct(t.history.league_same_target.pct, 0)}，往這個局面的實際紀錄拉到 ${pct(wo.model.p_used_league, 0)}，再套上他的盜壘能力（四季 ${st ? `${int(st.k)}/${int(st.n)}` : "—"}）得到約 ${pct(me, 0)}。這仍是「挑好時機才跑」的成功率，投捕沒有破綻時要打折。`, chip2);
-      return decisionCard("steal", tone2, name, `成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`, why, chip2);
+      return decisionCard("steal", tone2, name, `成功率要超過 <span class="num">${thrPct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`, why, chip2);
     }
     if (ps >= 1) return decisionCard("steal", "no", name, "不建議跑", `這個比分下，就算一定成功，贏球機會也不會變高；被抓的代價比較大。${plRun ? meLine + "跑再快也不划算。" : batLine}`, "不划算");
     if (ps <= 0) return decisionCard("steal", "yes", name, "放心跑", `就算被抓，贏球機會也不會變低。${meLine}${batLine}`, "划算");
@@ -494,8 +486,8 @@
       : fewLeague ? `四季全聯盟只有 ${int(L ? L.n : 0)} 次${t.model.success_state.includes("得 1 分") ? "盜本壘" : "同類盜壘"}，樣本太少，看不出一般成功率。`
       : `這個局面四季只跑過 ${int(s ? s.n : 0)} 次。全聯盟同類盜壘 ${pct(lg, 0)}，但那是教練挑好時機才跑的結果，不代表這裡隨時跑都有這個成功率，所以不列入建議。`;
     const reLine = plBat ? batLine
-      : wo && t.model.p_star != null ? `只看這半局平均得分的話，門檻是 ${pct(t.model.p_star, 0)}。` : "";
-    return decisionCard("steal", tone, name, `跑者成功率要超過 <span class="num">${pct(ps, 0)}</span> 才值得跑`, `${seen}${reLine}`, chip);
+      : wo && t.model.p_star != null ? (t.model.p_star >= 1 ? "只看這半局平均得分的話，就算一定成功也不划算。" : `只看這半局平均得分的話，門檻是 ${thrPct(t.model.p_star)}。`) : "";
+    return decisionCard("steal", tone, name, `跑者成功率要超過 <span class="num">${thrPct(ps, 0)}</span> 才值得跑`, `${seen}${reLine}`, chip);
   }
   function idealText(m) {
     const walkoff = m.ideal_runs > 0 && S.half === "bottom" && S.inning >= 9 && m.ideal_value >= 0.9995;
@@ -523,7 +515,7 @@
     const plR = useWp && CTX.pl && CTX.pl.role === "runner";
     const name = t.name + (plB ? "（陳晨威）" : "");
     const lgP = plB ? (m.p_star_wp_league_same != null ? m.p_star_wp_league_same : m.p_star_wp_league) : null;
-    const lgTh = plB ? (lgP == null || lgP >= 1 ? "一般打者就算全成功也不划算" : lgP <= 0 ? "一般打者失敗也不吃虧" : `一般打者門檻 ${pct(lgP, 0)}`) : "";
+    const lgTh = plB ? (lgP == null || lgP >= 1 ? "一般打者就算全成功也不划算" : lgP <= 0 ? "一般打者失敗也不吃虧" : `一般打者門檻 ${thrPct(lgP, 0)}`) : "";
     const runNote = plR ? "<br>陳晨威在壘上，這張卡的打者當作一般打者。" : "";
     // 卡片只放兩行：成功／失敗後的變化、歷史（或他的）成功率；細節放在「盜壘和短打的勝率是怎麼算的」
     const swing = plB ? `正常打擊 <span class="num">${fmt(W0)}</span>｜` : "";
@@ -536,15 +528,17 @@
       const gap2 = m.player_success - ps;
       const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
       const chip2 = gap2 > 0.03 ? "短打划算" : gap2 < -0.03 ? "正常打擊比較好" : leanChip(gap2, "短打略好", "正常打擊略好");
-      const d2 = `讓他打 <span class="num">${pct(m.W_swing, 1)}</span>｜他短打 <span class="num">${pct(m.W_bunt_player, 1)}</span>（贏球機會）`
-        + `<br>他短打成功約 ${pct(m.player_success, 0)}（其中上壘 ${pct(m.player_better, 0)}）；${lgTh}。`;
-      return decisionCard("bunt", tone2, name, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(m.player_success, 0)}</span>`, d2, chip2);
+      const P = sr.pool;
+      const few = !enough && P && P.n ? `<br>這個壘況四季只有 ${int(sr.n || 0)} 次短打（成功 ${int(sr.k || 0)} 次），先用全聯盟${P.label}合計 ${pct((P.k_ideal + P.k_better) / P.n, 0)}（${int(P.n)} 次）往這裡拉，再套他的短打比例。這仍是挑好時機才下的成功率，對方有防備時要打折。` : "";
+      const d2 = `正常打擊 <span class="num">${pct(m.W_swing, 1)}</span>｜他短打 <span class="num">${pct(m.W_bunt_player, 1)}</span>（贏球機會）`
+        + `<br>他短打成功約 ${pct(m.player_success, 0)}（其中上壘 ${pct(m.player_better, 0)}）；${lgTh}。${few}`;
+      return decisionCard("bunt", tone2, name, `短打成功率要超過 <span class="num">${thrPct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(m.player_success, 0)}</span>`, d2, chip2);
     }
     if (ps <= 0) return decisionCard("bunt", "yes", name, "可以短打", `就算失敗，${unit}也不會變低。<br>${both}${runNote}`, "划算");
     const gap = enough ? sr.pct - ps : 0;
     const tone = !enough ? "mid" : gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
     const chip = !enough ? "歷史樣本太少，無法判斷" : gap > 0.03 ? "一般短打就划算" : gap < -0.03 ? "一般短打不划算" : leanChip(gap, "一般短打略划算", "一般短打略不划算");
-    return decisionCard("bunt", tone, name, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span> 才值得`, both + hist + runNote, chip);
+    return decisionCard("bunt", tone, name, `短打成功率要超過 <span class="num">${thrPct(ps, 0)}</span> 才值得`, both + hist + runNote, chip);
   }
 
   // ----- win probability (query view) -----
@@ -570,7 +564,7 @@
     const ev = m.expected_value;
     return `<div class="tcard"><h3>${esc(o.name)}</h3>
       <p class="layer">損益兩平成功率</p>
-      <dl><dt>以勝率計</dt><dd style="color:var(--orange)">${pwText}</dd><dt>以得分期望計</dt><dd>${pct(m.p_star_re, 0)}</dd>
+      <dl><dt>以勝率計</dt><dd style="color:var(--orange)">${pwText}</dd><dt>以得分期望計</dt><dd>${thrPct(m.p_star_re, 0)}</dd>
       <dt>${m.p_used_league != null ? "陳晨威估計" : "歷史成功率"}</dt><dd data-tip="${esc(m.p_source)}${s && s.n ? `<br>本局面 ${kn(s)}` : ""}">${pct(m.p_used, 0)}</dd></dl>
       ${pw != null && pw > 0 && pw < 1 ? wpGauge(s, pw, m.p_star_re) : ""}
       <p class="layer">勝率（攻擊方）</p>
@@ -891,7 +885,7 @@
         svg += `<g data-tip="損益兩平 <b>${pct(r.p_star)}</b><br>不跑 ${f3(r.V0)}｜成功 ${f3(r.V_success)}｜失敗 ${f3(r.V_fail)}"><line x1="${X(r.p_star)}" x2="${X(r.p_star)}" y1="${cy - 14}" y2="${cy + 14}" stroke="var(--orange)" stroke-width="3"/><rect x="${X(r.p_star) - 6}" y="${cy - 16}" width="12" height="32" fill="transparent"/></g>`;
       }
       const vcol = r.verdict === "低於門檻" ? "var(--slate)" : r.verdict === "高於門檻" ? "var(--orange)" : "var(--muted)";
-      svg += `<text class="val" x="${W - R + 14}" y="${cy}">${pct(r.rate, 0)} vs ${pct(r.p_star, 0)}</text><text x="${W - R + 14}" y="${cy + 17}" style="fill:${vcol}">${r.verdict || ""}</text>`;
+      svg += `<text class="val" x="${W - R + 14}" y="${cy}">${pct(r.rate, 0)} vs ${thrPct(r.p_star, 0)}</text><text x="${W - R + 14}" y="${cy + 17}" style="fill:${vcol}">${r.verdict || ""}</text>`;
     });
     svg += `</svg>`;
 
@@ -900,7 +894,7 @@
     main.innerHTML = `
       <h1>盜壘：成功率要多高才划算</h1>
       ${(() => { const r1 = s.classic.find((r) => r.steal === "盜二壘" && r.outs === 1), r2 = s.classic.find((r) => r.steal === "盜二壘" && r.outs === 2);
-        return r1 && r2 ? `<p class="keypoint">1 出局時盜二壘成功 ${pct(r1.rate, 0)}，低於門檻 ${pct(r1.p_star, 0)}，是最不划算的時機；2 出局時成功 ${pct(r2.rate, 0)}，高於門檻 ${pct(r2.p_star, 0)}。這裡只看平均得分，晚局比分接近時的門檻請看「勝率表」。</p>` : ""; })()}
+        return r1 && r2 ? `<p class="keypoint">1 出局時盜二壘成功 ${pct(r1.rate, 0)}，低於門檻 ${thrPct(r1.p_star, 0)}，是最不划算的時機；2 出局時成功 ${pct(r2.rate, 0)}，高於門檻 ${thrPct(r2.p_star, 0)}。這裡只看平均得分，晚局比分接近時的門檻請看「勝率表」。</p>` : ""; })()}
       <p class="lede">四季整體盜壘成功率 ${pct(s.overall_rate)}（${int(c.SB)} ÷ (${int(c.SB)} + ${int(c.CS)} + ${int(c.CS_E)})），幾乎就落在無人出局盜二壘的損益兩平線上。拆開出局數看，結論並不一樣。</p>
       <div class="legend"><span><i class="key-hist"></i>實際成功率（±95% 區間）</span><span><i style="width:3px;height:14px;background:var(--orange)"></i>損益兩平門檻</span></div>
       <div class="panel">${svg}</div>
@@ -1042,13 +1036,13 @@
     const gridRows = [0, 1, 2].map((outs) => {
       const rows = grid.rows.filter((r) => r.outs === outs);
       const lr = leagueRate[outs];
-      return `<tr class="grp"><td colspan="${grid.diffs.length + 2}"><b>${outs} 出局・一壘有人</b>　得分期望門檻 ${pct(rows[0].p_star_re, 0)}${lr ? `｜歷史盜二壘成功率 ${pct(lr.rate, 0)}（${int(lr.success)} / ${int(lr.attempts)}）` : ""}</td></tr>` +
+      return `<tr class="grp"><td colspan="${grid.diffs.length + 2}"><b>${outs} 出局・一壘有人</b>　得分期望門檻 ${thrPct(rows[0].p_star_re, 0)}${lr ? `｜歷史盜二壘成功率 ${pct(lr.rate, 0)}（${int(lr.success)} / ${int(lr.attempts)}）` : ""}</td></tr>` +
         rows.map((r) => `<tr><td>${r.inning} 局${r.half_label}</td>${r.cells.map((c, j) => {
           if (c == null) return `<td class="na">—</td>`;
           const lower = c < r.p_star_re - 0.02, higher = c > r.p_star_re + 0.02;
           const txt = c >= 1 ? "不划算" : pct(c, 0);
-          return `<td class="n ${lower ? "lower" : higher ? "higher" : ""}" data-tip="${r.inning} 局${r.half_label}・${outs} 出局・攻擊方${diffText(grid.diffs[j])}<br>勝率門檻 <b>${c >= 1 ? "> 100%" : pct(c, 1)}</b>｜得分期望門檻 ${pct(r.p_star_re, 1)}">${txt}</td>`;
-        }).join("")}<td class="n muted">${pct(r.p_star_re, 0)}</td></tr>`).join("");
+          return `<td class="n ${lower ? "lower" : higher ? "higher" : ""}" data-tip="${r.inning} 局${r.half_label}・${outs} 出局・攻擊方${diffText(grid.diffs[j])}<br>勝率門檻 <b>${c >= 1 ? "> 100%" : pct(c, 1)}</b>｜得分期望門檻 ${thrPct(r.p_star_re, 1)}">${txt}</td>`;
+        }).join("")}<td class="n muted">${thrPct(r.p_star_re, 0)}</td></tr>`).join("");
     }).join("");
     const stealTable = `<div class="panel table-wrap"><table class="wp-grid"><thead><tr><th>局數</th>${grid.diffs.map((x) => `<th class="r">${x === 0 ? "同分" : (x > 0 ? "領先 " : "落後 ") + Math.abs(x)}</th>`).join("")}<th class="r">RE 門檻</th></tr></thead><tbody>${gridRows}</tbody></table>
       <div class="legend" style="margin-top:10px"><span><i style="width:14px;height:14px;background:var(--orange-soft)"></i>勝率門檻比 RE 門檻低 2 個百分點以上</span><span><i style="width:14px;height:14px;background:var(--bin-1)"></i>比 RE 門檻高 2 個百分點以上</span></div></div>`;

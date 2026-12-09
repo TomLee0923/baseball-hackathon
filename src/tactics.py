@@ -53,7 +53,24 @@ def bunt_success_rates() -> dict:
         out[bases] = {"k": k, "k_ideal": ki, "k_better": kb, "n": n, "pct": round(k / n, 4) if n else None,
                       "pct_ideal": round(ki / n, 4) if n else None, "pct_better": round(kb / n, 4) if n else None,
                       "ci_low": lo, "ci_high": hi}
+    # 同類短打的合計（搶分短打＝三壘有人；一般短打＝三壘沒人），給樣本少的壘況當基準
+    for bases in out:
+        same = [v for b_, v in out.items() if bool(b_ & 4) == bool(bases & 4)]
+        out[bases]["pool"] = {"label": "搶分短打" if bases & 4 else "一般短打",
+                              "k_ideal": sum(v["k_ideal"] for v in same), "k_better": sum(v["k_better"] for v in same),
+                              "n": sum(v["n"] for v in same)}
     return out
+
+
+def bunt_base_rates(sr: dict) -> dict:
+    """特化模式用的「一般打者在這個壘況的短打結果比例」。樣本 ≥ 30 用這個壘況自己的；
+    不足時往同類短打的合計拉：(k + 30 × 同類比例) / (n + 30)，犧牲成功、短打上壘分開算。"""
+    if sr.get("n", 0) >= MIN_BUNT_N or not sr.get("pool", {}).get("n"):
+        return sr
+    P, n = sr["pool"], sr.get("n", 0)
+    i = (sr.get("k_ideal", 0) + MIN_BUNT_N * P["k_ideal"] / P["n"]) / (n + MIN_BUNT_N)
+    b = (sr.get("k_better", 0) + MIN_BUNT_N * P["k_better"] / P["n"]) / (n + MIN_BUNT_N)
+    return {**sr, "pct_ideal": round(i, 4), "pct_better": round(b, 4), "pct": round(i + b, 4), "shrunk": True}
 
 
 def breakeven(v0: float, vs: float, vf: float) -> float | None:
