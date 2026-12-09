@@ -139,11 +139,19 @@
     // 他上壘後（下一位打者打擊時）多出來的盜壘價值；與 wp_tactics.run_bonus 相同
     const RUNNER_CATS = { BB: [1, 5], "1B": [1, 5], "2B": [2] };
     const reExact = (o, b) => (o >= 3 ? 0 : B.states[`${o}-${b}`].RE_exact);
+    // 特化模式的一般跑者基準：局面樣本 ≥ 30 用自己的；不足時把全聯盟同類往這個局面的實際紀錄拉（與 Python steal_base_p 相同）
+    function stealBaseP(h) {
+      const s = h.success, L = h.league_same_target;
+      if (s.n >= 30) return s.k / s.n;
+      if (!L || !L.n) return null;
+      return (s.k + 30 * L.k / L.n) / (s.n + 30);
+    }
     function runBonus(inning, half, outs, bases, sd, runs, tiebreak, stealOr) {
       if (stealOr === 1 || outs >= 3 || (half === BOTTOM && inning >= 9 && sd + runs > 0)) return [0, 0];
       const st = B.states[`${outs}-${bases}`].steal;
-      if (!st || st.p_used == null || st.history.success.n < 30) return [0, 0];
-      const pLg = st.p_used, pMe = oddsRatio(pLg, stealOr);
+      const pLg = st ? stealBaseP(st.history) : null;
+      if (pLg == null) return [0, 0];
+      const pMe = oddsRatio(pLg, stealOr);
       const W = valueAfter(inning, half, outs, bases, sd, runs, tiebreak);
       const Ws = valueAfter(inning, half, outs, st.success_bases, sd, runs + st.runs, tiebreak);
       const Wf = valueAfter(inning, half, outs + 1, st.fail_bases, sd, runs, tiebreak);
@@ -246,7 +254,7 @@
         const s = opts.steal;
         if (!s.available) lines.push(`壘上沒有跑者，${nm}當跑者的情況不適用。`);
         else {
-          const m = s.model, pLg = m.p_used;
+          const m = s.model, pB = stealBaseP(s.history), pLg = pB == null ? null : r4(pB);
           if (pLg != null) {
             const pMe = oddsRatio(pLg, P.steal_or);
             Object.assign(m, { p_used_league: pLg, p_used: r4(pMe),

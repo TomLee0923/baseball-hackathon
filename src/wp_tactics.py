@@ -69,17 +69,26 @@ def cat_transitions() -> dict:
     return out
 
 
+def steal_base_p(history: dict) -> float | None:
+    """特化模式用的「一般跑者在這個局面的盜壘成功率」。
+    這個局面樣本夠（≥ 30 次）就用它自己的；不夠時，把全聯盟同類盜壘成功率往這個局面的實際紀錄拉
+    （(k + 30 × 聯盟同類) / (n + 30)），減少「教練挑好時機才跑」造成的高估。"""
+    s, L = history["success"], history["league_same_target"]
+    if s["n"] >= tactics.MIN_STEAL_N:
+        return s["k"] / s["n"]
+    if not L["n"]:
+        return None
+    return (s["k"] + tactics.MIN_STEAL_N * L["k"] / L["n"]) / (s["n"] + tactics.MIN_STEAL_N)
+
+
 @lru_cache(maxsize=None)
 def league_steal_p(outs: int, bases: int) -> float | None:
-    """這個局面（盜壘前）全聯盟的盜壘成功率；這個局面歷史樣本不足 30 次時回傳 None（不算盜壘價值）。"""
+    """這個局面（盜壘前）一般跑者的盜壘成功率（特化模式基準，見 steal_base_p）。"""
     if outs >= 3 or tactics.steal_option(bases) is None:
         return None
     lookup = re_lookup_all()
     ev = tactics.steal_option_eval(outs, bases, lookup, tactics.re_value(lookup, outs, bases), None)
-    # 這個局面歷史上很少人跑（< 30 次）時，全聯盟成功率是教練挑過時機的結果，不拿來估「隨時都能跑」的價值
-    if ev["history"]["success"]["n"] < tactics.MIN_STEAL_N:
-        return None
-    return ev["model"]["p_used"]
+    return steal_base_p(ev["history"])
 
 
 RUNNER_CATS = {"BB": (1, 5), "1B": (1, 5), "2B": (2,)}  # 打完後他站上的壘就是「可以盜下一個壘的前導跑者」的情況
@@ -314,8 +323,9 @@ def apply_player(res: dict, inning: int, half: int, outs: int, bases: int, sd: i
             lines.append(f"壘上沒有跑者，{nm}當跑者的情況不適用。")
         else:
             m = s["model"]
-            p_lg = m["p_used"]
+            p_lg = steal_base_p(s["history"])
             if p_lg is not None:
+                p_lg = round(p_lg, 4)
                 p_me = players.apply_odds_ratio(p_lg, prof["steal"]["odds_ratio"])
                 Ws, Wf = m["W_success"], m["W_fail"]
                 m.update({"p_used_league": p_lg, "p_used": round(p_me, 4),

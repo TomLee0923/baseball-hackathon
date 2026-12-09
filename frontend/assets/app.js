@@ -418,13 +418,17 @@
     const pl = CTX.pl, W0 = w.baseline.W;
     const o = Object.fromEntries(w.options.map((x) => [x.key, x]));
     const cands = [{ key: "normal", label: pl && pl.role === "batter" ? "讓陳晨威打" : "正常打擊", v: W0 }];
-    const skipped = [];
+    const skipped = [], notes = [];
     const st = o.steal, bu = o.bunt;
     if (st && st.available) {
       const sn = st.history && st.history.success ? st.history.success.n : 0;
-      if (sn < 30) skipped.push(`${st.name.replace(/^.*?(盜[二三本]壘)$/, "$1")}（這個局面四季只跑過 ${int(sn)} 次，成功率估不準）`);
-      else if (st.model.expected_value != null) cands.push({ key: "steal", label: (pl && pl.role === "runner" ? "陳晨威" : "") + st.name.replace(/^.*?(盜[二三本]壘)$/, "$1"), v: st.model.expected_value });
-      else skipped.push("盜壘（歷史樣本太少）");
+      const sName = st.name.replace(/^.*?(盜[二三本]壘)$/, "$1");
+      const meRun = pl && pl.role === "runner" && st.model.p_used_league != null;
+      if (st.model.expected_value == null) skipped.push("盜壘（歷史樣本太少）");
+      else if (sn >= 30 || meRun) {
+        cands.push({ key: "steal", label: (meRun ? "陳晨威" : "") + sName, v: st.model.expected_value });
+        if (sn < 30) notes.push(`陳晨威${sName}：這個局面四季只跑過 ${int(sn)} 次，用他的盜壘能力推估成功率約 ${pct(st.model.p_used, 0)}，假設是挑好時機才跑`);
+      } else skipped.push(`${sName}（這個局面四季只跑過 ${int(sn)} 次，成功率估不準；若照全聯盟同類 ${pct(st.model.p_used, 0)} 去跑，贏球機會約 ${pct(st.model.expected_value, 1)}，僅供參考）`);
     }
     if (bu && bu.available && bu.model) {
       if (bu.model.expected_value != null) cands.push({ key: "bunt", label: pl && pl.role === "batter" ? "叫陳晨威短打" : "短打", v: bu.model.expected_value });
@@ -439,7 +443,7 @@
       : gap >= 0.003 ? `只比「${second.label}」多 ${(gap * 100).toFixed(1)} 個百分點，差距小，臨場狀況（守備站位、投手、捕手）可以改變結論。`
       : `兩者相差不到 0.3 個百分點，選哪個都可以。`;
     const list = cands.map((c) => `${c.label} <span class="num">${pct(c.v, 1)}</span>`).join("｜");
-    return `<div class="summary ${tone}"><p class="sk">現在建議</p><p class="sa">${head}</p><p class="sd">${why}<br>贏球機會：${list}${skipped.length ? `<br><span class="muted">未列入：${skipped.join("、")}</span>` : ""}</p>
+    return `<div class="summary ${tone}"><p class="sk">現在建議</p><p class="sa">${head}</p><p class="sd">${why}<br>贏球機會：${list}${notes.length ? `<br><span class="muted">注意：${notes.join("、")}</span>` : ""}${skipped.length ? `<br><span class="muted">未列入：${skipped.join("、")}</span>` : ""}</p>
       <p class="sn">短打、盜壘用${pl ? (pl.role === "batter" ? "陳晨威自己的短打比例、一般跑者的盜壘成功率" : "陳晨威的盜壘成功率、歷史短打成功率") : "歷史成功率"}去試，算出平均的贏球機會。</p></div>`;
   }
 
@@ -473,9 +477,9 @@
       const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
       const chip2 = gap2 > 0.03 ? "陳晨威跑就划算" : gap2 < -0.03 ? "陳晨威跑也不划算" : leanChip(gap2, "略划算", "略不划算");
       const why = st ? `他四季盜壘 ${int(st.k)}/${int(st.n)}，拉回後 ${pct(st.player, 0)}；這個局面約 ${pct(me, 0)}，一般跑者 ${pct(wo.model.p_used_league, 0)}。` : "";
-      if (!(s && s.n >= 30)) return decisionCard("steal", "mid", name,
+      if (!(s && s.n >= 30)) return decisionCard("steal", tone2, name,
         `成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`,
-        `這個局面四季只跑過 ${int(s ? s.n : 0)} 次，「陳晨威約 ${pct(me, 0)}」是從全聯盟同類盜壘推來的，那是教練挑好時機才跑的結果，所以不列入建議。`, "很少人在這裡跑，不列入建議");
+        `這個局面四季只跑過 ${int(s ? s.n : 0)} 次（成功 ${int(s ? s.k : 0)} 次），所以先用全聯盟同類盜壘 ${pct(t.history.league_same_target.pct, 0)}，往這個局面的實際紀錄拉到 ${pct(wo.model.p_used_league, 0)}，再套上他的盜壘能力（四季 ${st ? `${int(st.k)}/${int(st.n)}` : "—"}）得到約 ${pct(me, 0)}。這仍是「挑好時機才跑」的成功率，投捕沒有破綻時要打折。`, chip2);
       return decisionCard("steal", tone2, name, `成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`, why, chip2);
     }
     if (ps >= 1) return decisionCard("steal", "no", name, "不建議跑", `這個比分下，就算一定成功，贏球機會也不會變高；被抓的代價比較大。${plRun ? meLine + "跑再快也不划算。" : batLine}`, "不划算");
