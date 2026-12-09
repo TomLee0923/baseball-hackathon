@@ -120,9 +120,9 @@
           const head = `${o.name}：完全成功（${m.ideal_runs ? "三壘跑者回來得分，" : ""}→ ${m.ideal_state}）勝率變化 ${signedPct1(d)}，得分期望 ${signed3(dr)} 分。`;
           let gate;
           if (ps == null || ps >= 1) gate = "就算一定成功，勝率也不會比正常打擊高。";
-          else if (ps <= 0) gate = "就算失敗（歷史上失敗短打的平均，含雙殺、野選）勝率也不會變低。";
-          else gate = `失敗（歷史上失敗短打的平均，含雙殺、野選）的代價算進來，成功率至少要 ${pct0(ps)} 才划算` +
-            ((sr.n || 0) >= 30 ? `；歷史上這個壘況有短打動作的打席，做成犧牲 ${pct0(sr.pct_ideal)}、安打失誤保送等更好的結果 ${pct0(sr.pct_better)}，合計約 ${pct0(sr.pct)}（${sr.n} 次）。` : `；這個壘況歷史上只有 ${sr.n || 0} 次短打，樣本太少。`);
+          else if (ps <= 0) gate = "就算失敗（歷史平均，含雙殺）勝率也不會變低。";
+          else gate = `算進失敗（歷史平均，含雙殺）後，成功率至少要 ${pct0(ps)} 才划算` +
+            ((sr.n || 0) >= 30 ? `；歷史上這個壘況短打成功 ${pct0(sr.pct)}（犧牲 ${pct0(sr.pct_ideal)}＋上壘 ${pct0(sr.pct_better)}，${sr.n} 次）。` : `；這個壘況歷史上只有 ${sr.n || 0} 次短打，樣本太少。`);
           lines.push(head + gate);
         }
       });
@@ -221,9 +221,9 @@
             W_hit: r4(Wh), W_success_player: r4(Wsucc), W_bunt_player: Wbunt == null ? null : r4(Wbunt),
             p_star_wp_league_same: psLg == null ? null : r4(psLg) });
           if (ps != null && ps > 0 && ps < 1) {
-            const tail = pMe != null ? `；他自己的短打成功率估計約 ${pct0(pMe)}（其中短打上壘約 ${pct0(bs.better)}），短打的期望贏球機會 ${pct1(Wbunt)}` : "";
+            const tail = pMe != null ? `，他短打 ${pct1(Wbunt)}；他短打成功約 ${pct0(pMe)}（其中上壘 ${pct0(bs.better)}）` : "";
             const lg = psLg == null || psLg >= 1 ? "一般打者就算全部成功也不划算" : psLg <= 0 ? "一般打者失敗也不吃虧" : `一般打者 ${pct0(psLg)}`;
-            lines.push(`${b.name}：不短打、讓${nm}打的贏球機會是 ${pct1(Wb)}，短打成功率（含短打上壘）要超過 ${pct0(ps)} 才划算（${lg}）${tail}。`);
+            lines.push(`${b.name}：讓${nm}打的贏球機會 ${pct1(Wb)}${tail}；短打成功率要超過 ${pct0(ps)} 才划算（${lg}）。`);
           } else if (ps != null && ps >= 1) {
             lines.push(`${b.name}：讓${nm}打的贏球機會（${pct1(Wb)}）比短打完全成功還高，不建議短打。`);
           }
