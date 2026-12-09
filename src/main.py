@@ -141,9 +141,12 @@ def _tactics_cached(outs: int, bases: int) -> dict:
 
 
 # ---------- API ----------
+APP_BUILD = "2026-12-09"  # 部署確認用：改版時更新，/api/health 與頁尾會顯示
+
+
 @app.get("/api/health", tags=["系統"])
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "build": APP_BUILD}
 
 
 @app.get("/api/meta", tags=["資料"], summary="資料範圍、對帳漏斗與計算口徑")
