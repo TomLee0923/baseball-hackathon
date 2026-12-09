@@ -76,7 +76,7 @@ def steal_base_p(history: dict) -> float | None:
     s, L = history["success"], history["league_same_target"]
     if s["n"] >= tactics.MIN_STEAL_N:
         return s["k"] / s["n"]
-    if not L["n"]:
+    if L["n"] < tactics.MIN_STEAL_N:  # 全聯盟同類也很少（例如盜本壘）：沒有可靠基準
         return None
     return (s["k"] + tactics.MIN_STEAL_N * L["k"] / L["n"]) / (s["n"] + tactics.MIN_STEAL_N)
 
@@ -271,7 +271,7 @@ def apply_player(res: dict, inning: int, half: int, outs: int, bases: int, sd: i
         b = opts["bunt"]
         if b.get("available") and "model" in b:
             m = b["model"]
-            sr = m["success_rate"]
+            sr = tactics.bunt_base_rates(m["success_rate"])
             pb = prof["bunt"]
             bs = bunt_split(sr, pb["ratio_ideal"], pb["ratio_better"])
             # 短打上壘（比犧牲更好）：打者上一壘、跑者各進一壘；他在一壘時再加上之後盜壘的價值

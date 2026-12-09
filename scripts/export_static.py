@@ -57,12 +57,14 @@ def build() -> Path:
     css = (fe / "assets" / "styles.css").read_text(encoding="utf-8")
     js = (fe / "assets" / "app.js").read_text(encoding="utf-8")
     wpl = (fe / "assets" / "wp-lite.js").read_text(encoding="utf-8")
+    summ = (fe / "assets" / "summary.js").read_text(encoding="utf-8")
     css = inline_fonts(css, fe / "assets")
     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     html = html.replace('<link rel="stylesheet" href="assets/styles.css">', f"<style>\n{css}\n</style>")
+    html = html.replace('<script src="assets/summary.js"></script>\n', "")
     html = html.replace(
         '<script src="assets/app.js"></script>',
-        f"<script>window.__STATIC__ = {payload};</script>\n<script>\n{wpl}\n</script>\n<script>\n{js}\n</script>",
+        f"<script>window.__STATIC__ = {payload};</script>\n<script>\n{wpl}\n</script>\n<script>\n{summ}\n</script>\n<script>\n{js}\n</script>",
     )
     out = ROOT / "dist" / "戰術決策計算機_離線版.html"
     out.parent.mkdir(exist_ok=True)

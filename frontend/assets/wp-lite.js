@@ -143,7 +143,7 @@
     function stealBaseP(h) {
       const s = h.success, L = h.league_same_target;
       if (s.n >= 30) return s.k / s.n;
-      if (!L || !L.n) return null;
+      if (!L || L.n < 30) return null;
       return (s.k + 30 * L.k / L.n) / (s.n + 30);
     }
     function runBonus(inning, half, outs, bases, sd, runs, tiebreak, stealOr) {
@@ -158,6 +158,13 @@
       const R = reExact(outs, bases), Rs = reExact(outs, st.success_bases) + st.runs, Rf = reExact(outs + 1, st.fail_bases);
       const gain = (p, v, s, f) => Math.max(0, p * s + (1 - p) * f - v);
       return [gain(pMe, W, Ws, Wf) - gain(pLg, W, Ws, Wf), gain(pMe, R, Rs, Rf) - gain(pLg, R, Rs, Rf)];
+    }
+    // 特化模式的一般打者短打比例（與 Python tactics.bunt_base_rates 相同）
+    function buntBaseRates(sr) {
+      if (!sr || (sr.n || 0) >= 30 || !sr.pool || !sr.pool.n) return sr;
+      const P = sr.pool, n = sr.n || 0;
+      const i = ((sr.k_ideal || 0) + 30 * P.k_ideal / P.n) / (n + 30), b = ((sr.k_better || 0) + 30 * P.k_better / P.n) / (n + 30);
+      return { ...sr, pct_ideal: r4(i), pct_better: r4(b), pct: r4(i + b), shrunk: true };
     }
     function buntSplit(sr, rIdeal, rBetter) {
       if (!sr || sr.pct_ideal == null) return null;
@@ -211,7 +218,7 @@
         lines.push(`換${nm}上來打（${HAND_LABEL[hand]}），和聯盟平均打者相比，贏球機會 ${sgnFixed(d.dW * 100, 1)} 個百分點，這半局得分期望 ${sgnFixed(d.dRE, 3)} 分。`);
         const b = opts.bunt;
         if (b.available && b.model) {
-          const m = b.model, sr = m.success_rate, sb = B.states[`${outs}-${bases}`].bunt;
+          const m = b.model, sr = buntBaseRates(m.success_rate), sb = B.states[`${outs}-${bases}`].bunt;
           const be = (v0, vs, vf) => (vs === vf ? null : (v0 - vf) / (vs - vf));
           const bs = buntSplit(sr, P.bunt_ratio_ideal, P.bunt_ratio_better);
           const hb = sb.nb | 1;
