@@ -300,6 +300,7 @@
       ${gameOver() ? `<div class="callout">第 9 局起下半局主隊已經領先，比賽在這之前就結束了，下面只列這個壘況的一般數字。</div>` : ""}
       ${PL ? playerBanner(PL, prof, re) : S.mode === "player" && !wpOk ? `<div class="callout">特化模式需要勝率模型，現在算不出來，下面是通用結果。</div>` : ""}
       <h2 class="sec">該短打嗎？該盜壘嗎？</h2>
+      ${wpOk ? summaryCard(wpr) : ""}
       <div class="decide">${stealDecision(wpOk ? wpr : null, tc)}${buntDecision(wpOk ? wpr : null, tc)}</div>
       <p class="basis">${wpOk ? `以「贏球機會」計算，已把局數、上下半局和比分算進去；${PL ? `陳晨威用他自己的資料，其他打者和跑者當作聯盟平均水準。` : "兩隊都當作聯盟平均水準。"}${STATIC ? "（離線版：在這台電腦上計算）" : ""}` : STATIC ? "離線版沒有載入勝率資料，上面改用「這半局平均得分」判斷，沒有考慮局數和比分。" : wpr && wpr.error ? esc(wpr.error) : ""}</p>
 
@@ -409,6 +410,37 @@
       <p class="small muted">這不是「${Math.round(re.mean * 100)}% 機率得分」，也不是每次都會得到 ${f2(re.mean)} 分，而是許多次的平均。${re.note ? "（" + esc(re.note) + "）" : ""}</p>`;
   }
 
+  // ----- 總結：直接寫出贏球機會最高的選項 -----
+  // 正常打擊（特化時是讓陳晨威打）、短打、盜壘各用「以歷史（或陳晨威）成功率嘗試」的贏球機會比較。
+  // 差距 ≥ 1 個百分點：建議；0.3–1：略好；< 0.3：差不多（仍寫出略高的那個）。
+  const leanChip = (gap, yes, no) => (Math.abs(gap) < 0.01 ? "幾乎打平" : gap > 0 ? yes : no);
+  function summaryCard(w) {
+    const pl = CTX.pl, W0 = w.baseline.W;
+    const o = Object.fromEntries(w.options.map((x) => [x.key, x]));
+    const cands = [{ key: "normal", label: pl && pl.role === "batter" ? "讓陳晨威打" : "正常打擊", v: W0 }];
+    const skipped = [];
+    const st = o.steal, bu = o.bunt;
+    if (st && st.available) {
+      if (st.model.expected_value != null) cands.push({ key: "steal", label: (pl && pl.role === "runner" ? "陳晨威" : "") + st.name.replace(/^.*?(盜[二三本]壘)$/, "$1"), v: st.model.expected_value });
+      else skipped.push("盜壘（歷史樣本太少）");
+    }
+    if (bu && bu.available && bu.model) {
+      if (bu.model.expected_value != null) cands.push({ key: "bunt", label: pl && pl.role === "batter" ? "叫陳晨威短打" : "短打", v: bu.model.expected_value });
+      else skipped.push("短打（歷史樣本太少）");
+    }
+    if (cands.length < 2) return "";
+    cands.sort((a, b) => b.v - a.v);
+    const [best, second] = cands, gap = best.v - second.v;
+    const tone = gap >= 0.0095 ? "yes" : gap >= 0.003 ? "mid" : "even";
+    const head = gap >= 0.0095 ? `建議：${best.label}` : gap >= 0.003 ? `建議：${best.label}（略好）` : `${best.label}和${second.label}差不多，略偏${best.label}`;
+    const why = gap >= 0.0095 ? `比第二好的「${second.label}」多 ${(gap * 100).toFixed(1)} 個百分點的贏球機會。`
+      : gap >= 0.003 ? `只比「${second.label}」多 ${(gap * 100).toFixed(1)} 個百分點，差距小，臨場狀況（守備站位、投手、捕手）可以改變結論。`
+      : `兩者相差不到 0.3 個百分點，選哪個都可以。`;
+    const list = cands.map((c) => `${c.label} <span class="num">${pct(c.v, 1)}</span>`).join("｜");
+    return `<div class="summary ${tone}"><p class="sk">現在建議</p><p class="sa">${head}</p><p class="sd">${why}<br>贏球機會：${list}${skipped.length ? `<br><span class="muted">未列入：${skipped.join("、")}</span>` : ""}</p>
+      <p class="sn">短打、盜壘用${pl ? (pl.role === "batter" ? "陳晨威自己的短打比例、一般跑者的盜壘成功率" : "陳晨威的盜壘成功率、歷史短打成功率") : "歷史成功率"}去試，算出平均的贏球機會。</p></div>`;
+  }
+
   // ----- decision cards -----
   function decisionCard(kind, tone, title, answer, detail, chip) {
     return `<article class="dcard ${tone}"><p class="dk">${title}</p><p class="da">${answer}</p>
@@ -437,7 +469,7 @@
       const me = wo.model.p_used, st = CTX.prof ? CTX.prof.steal : null;
       const gap2 = me - ps;
       const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
-      const chip2 = gap2 > 0.03 ? "陳晨威跑就划算" : gap2 < -0.03 ? "陳晨威也不夠穩" : "差不多，看捕手和投手";
+      const chip2 = gap2 > 0.03 ? "陳晨威跑就划算" : gap2 < -0.03 ? "陳晨威跑也不划算" : leanChip(gap2, "略划算", "略不划算");
       const why = st ? `他四季盜壘 ${int(st.k)}/${int(st.n)}，拉回後 ${pct(st.player, 0)}；這個局面約 ${pct(me, 0)}，一般跑者 ${pct(wo.model.p_used_league, 0)}。` : "";
       return decisionCard("steal", tone2, name, `成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`, why, chip2);
     }
@@ -447,7 +479,7 @@
     const fewLeague = !(s && s.n >= 30) && (!L || L.n < 30);
     const gap = lg == null || fewLeague ? 0 : lg - ps;
     const tone = fewLeague ? "mid" : gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
-    const chip = fewLeague ? "歷史太少人跑，看跑者和捕手" : gap > 0.03 ? "一般跑者就划算" : gap < -0.03 ? "要比一般跑者更會跑" : "跟一般跑者差不多，看人";
+    const chip = fewLeague ? "歷史太少人跑，無法判斷" : gap > 0.03 ? "一般跑者就划算" : gap < -0.03 ? "一般跑者不划算" : leanChip(gap, "一般跑者略划算", "一般跑者略不划算");
     const seen = s && s.n >= 30 ? `歷史上這個局面跑了 ${int(s.n)} 次，成功 ${pct(s.pct, 0)}。`
       : fewLeague ? `四季全聯盟只有 ${int(L ? L.n : 0)} 次${t.model.success_state.includes("得 1 分") ? "盜本壘" : "同類盜壘"}，樣本太少，看不出一般成功率。`
       : `這個局面樣本少，參考全聯盟同類盜壘 ${pct(lg, 0)}。`;
@@ -473,7 +505,7 @@
     const enough = (sr.n || 0) >= 30;
     const fmt = (x) => (useWp ? pct(x, 0) : `${f2(x)} 分`);
     const W0 = useWp ? w.baseline.W : tc.baseline.RE;
-    const sVal = useWp ? m.ideal_value : m.ideal_sacrifice_value;
+    const sVal = useWp ? (m.W_success != null ? m.W_success : m.ideal_value) : m.ideal_sacrifice_value;
     const fVal = m.fail_value;
     const unit = useWp ? "贏球機會" : "這半局平均得分";
     const okText = useWp ? idealText(m) : `變成 ${esc(m.ideal_sacrifice_state)}`;
@@ -493,7 +525,7 @@
     if (plB && ps > 0 && m.player_success != null) {
       const gap2 = m.player_success - ps;
       const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
-      const chip2 = gap2 > 0.03 ? "陳晨威短打划算" : gap2 < -0.03 ? "讓陳晨威打比較好" : "差不多，看守備站位";
+      const chip2 = gap2 > 0.03 ? "陳晨威短打划算" : gap2 < -0.03 ? "讓陳晨威打比較好" : leanChip(gap2, "短打略好", "讓他打略好");
       const d2 = `讓他打 <span class="num">${pct(m.W_swing, 1)}</span>｜他短打 <span class="num">${pct(m.W_bunt_player, 1)}</span>（贏球機會）`
         + `<br>他短打成功約 ${pct(m.player_success, 0)}（其中上壘 ${pct(m.player_better, 0)}）；${lgTh}。`;
       return decisionCard("bunt", tone2, name, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(m.player_success, 0)}</span>`, d2, chip2);
@@ -501,7 +533,7 @@
     if (ps <= 0) return decisionCard("bunt", "yes", name, "可以短打", `就算失敗，${unit}也不會變低。<br>${both}${runNote}`, "划算");
     const gap = enough ? sr.pct - ps : 0;
     const tone = !enough ? "mid" : gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
-    const chip = !enough ? "歷史樣本太少，看打者" : gap > 0.03 ? "一般短打就划算" : gap < -0.03 ? "要比一般短打更穩" : "跟一般短打差不多，看打者";
+    const chip = !enough ? "歷史樣本太少，無法判斷" : gap > 0.03 ? "一般短打就划算" : gap < -0.03 ? "一般短打不划算" : leanChip(gap, "一般短打略划算", "一般短打略不划算");
     return decisionCard("bunt", tone, name, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span> 才值得`, both + hist + runNote, chip);
   }
 

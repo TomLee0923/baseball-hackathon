@@ -280,6 +280,7 @@ def apply_player(res: dict, inning: int, half: int, outs: int, bases: int, sd: i
                       "player_ideal": None if bs is None else round(bs["ideal"], 4),
                       "player_better": None if bs is None else round(bs["better"], 4),
                       "W_hit": round(Wh, 4), "W_success_player": round(Wsucc, 4),
+                      "expected_value": None if Wbunt is None else round(Wbunt, 4),
                       "W_bunt_player": None if Wbunt is None else round(Wbunt, 4),
                       "p_star_wp_league_same": None if ps_lg is None else round(ps_lg, 4)})
             if ps is not None and 0 < ps < 1:
@@ -381,15 +382,25 @@ def compare_general(inning: int, half: int, outs: int, bases: int, score_diff: i
         nb, runs = tactics.advance_all(bases)
         ideal = va(outs + 1, nb, runs)
         fail, fail_n = bunt_fail_value(inning, half, outs, bases, score_diff, tiebreak)
-        ps = tactics.breakeven(W0, ideal, fail)
         re_ideal = tactics.re_value(lookup, outs + 1, nb) + runs
+        sr = tactics.bunt_success_rates()[bases]
+        w_hit = va(outs, nb | 1, runs)  # 短打上壘：打者上一壘、跑者各進一壘
+        # 成功＝犧牲成功或短打上壘，依這個壘況歷史上兩者的比例加權（樣本不足時只看犧牲成功）
+        w_succ = ideal
+        if sr.get("n", 0) >= tactics.MIN_BUNT_N and sr["pct"]:
+            w_succ = (sr["pct_ideal"] * ideal + sr["pct_better"] * w_hit) / sr["pct"]
+        ps = tactics.breakeven(W0, w_succ, fail)
+        ev = None
+        if sr.get("n", 0) >= tactics.MIN_BUNT_N:
+            ev = sr["pct_ideal"] * ideal + sr["pct_better"] * w_hit + (1 - sr["pct_ideal"] - sr["pct_better"]) * fail
         b["model"] = {"ideal_state": state_label(outs + 1, nb) if outs + 1 < 3 else "半局結束",
                       "ideal_value": round(ideal, 4), "ideal_delta": round(ideal - W0, 4), "ideal_runs": runs,
                       "fail_state": fail_label(outs, bases, fail_n),
                       "fail_value": round(fail, 4), "fail_n": fail_n, "p_star_wp": None if ps is None else round(ps, 4),
-                      "success_rate": tactics.bunt_success_rates()[bases],
+                      "success_rate": sr, "W_hit": round(w_hit, 4), "W_success": round(w_succ, 4),
+                      "expected_value": None if ev is None else round(ev, 4),
                       "re_ideal_delta": round(re_ideal - v0, 4),
-                      "method": "成功＝打者出局、所有跑者各進一壘；失敗＝歷史上這個局面失敗短打（不是犧牲成功、也沒有上壘）之後實際局面的平均，含雙殺、野選；門檻＝損益兩平成功率"}
+                      "method": "成功＝犧牲成功（打者出局、跑者各進一壘）或短打上壘（打者也上一壘），依歷史比例加權；失敗＝歷史上這個局面失敗短打（不是犧牲成功、也沒有上壘）之後實際局面的平均，含雙殺、野選；門檻＝損益兩平成功率"}
     options.append(b)
 
     opt = tactics.steal_option(bases)

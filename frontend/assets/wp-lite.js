@@ -219,6 +219,7 @@
             W_swing: r4(Wb), player_success: pMe == null ? null : r4(pMe),
             player_ideal: bs == null ? null : r4(bs.ideal), player_better: bs == null ? null : r4(bs.better),
             W_hit: r4(Wh), W_success_player: r4(Wsucc), W_bunt_player: Wbunt == null ? null : r4(Wbunt),
+            expected_value: Wbunt == null ? null : r4(Wbunt),
             p_star_wp_league_same: psLg == null ? null : r4(psLg) });
           if (ps != null && ps > 0 && ps < 1) {
             const tail = pMe != null ? `，他短打 ${pct1(Wbunt)}；他短打成功約 ${pct0(pMe)}（其中上壘 ${pct0(bs.better)}）` : "";
@@ -294,12 +295,17 @@
         const failN = rows.reduce((a, x) => a + x[3], 0);
         const fail = failN < B.MIN_TRANSITIONS ? va(outs + 1, bases, 0)
           : rows.reduce((a, [no, nb, r, n]) => a + va(no, nb, r) * n, 0) / failN;
-        const ps = ideal === fail ? null : (W0 - fail) / (ideal - fail);
+        const sr1 = st.bunt.success_rate, wHit1 = va(outs, st.bunt.nb | 1, st.bunt.runs);
+        const wSucc = (sr1.n || 0) >= 30 && sr1.pct ? (sr1.pct_ideal * ideal + sr1.pct_better * wHit1) / sr1.pct : ideal;
+        const ps = wSucc === fail ? null : (W0 - fail) / (wSucc - fail);
         const fBase = outs + 1 < 3 ? st.bunt.fail_state : "半局結束";
         const fLabel = failN >= B.MIN_TRANSITIONS ? `歷史上 ${failN} 次失敗短打的平均（多半是${fBase}，也含雙殺、野選）` : `${fBase}（歷史樣本太少，假設打者出局、跑者沒推進）`;
+        const sr0 = st.bunt.success_rate, wHit = va(outs, st.bunt.nb | 1, st.bunt.runs);
+        const ev = (sr0.n || 0) >= 30 ? sr0.pct_ideal * ideal + sr0.pct_better * wHit + (1 - sr0.pct_ideal - sr0.pct_better) * fail : null;
         bo.model = { ideal_state: st.bunt.ideal_state, ideal_value: r4(ideal), ideal_delta: r4(ideal - W0), ideal_runs: st.bunt.runs,
           fail_state: fLabel, fail_value: r4(fail), fail_n: failN, p_star_wp: ps == null ? null : r4(ps), success_rate: st.bunt.success_rate,
-          re_ideal_delta: st.bunt.re_ideal_delta, method: "成功＝打者出局、所有跑者各進一壘；失敗＝歷史上這個局面失敗短打（不是犧牲成功、也沒有上壘）之後實際局面的平均，含雙殺、野選；門檻＝損益兩平成功率" };
+          W_hit: r4(wHit), W_success: r4(wSucc), expected_value: ev == null ? null : r4(ev),
+          re_ideal_delta: st.bunt.re_ideal_delta, method: "成功＝犧牲成功（打者出局、跑者各進一壘）或短打上壘（打者也上一壘），依歷史比例加權；失敗＝歷史上這個局面失敗短打（不是犧牲成功、也沒有上壘）之後實際局面的平均，含雙殺、野選；門檻＝損益兩平成功率" };
       }
       options.push(bo);
       if (!st.steal) {

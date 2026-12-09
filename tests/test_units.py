@@ -241,13 +241,14 @@ def test_squeeze_walkoff_reaches_certain_win():
 
 
 def test_bunt_breakeven_and_squeeze_label():
-    """短打要把失敗算進來：9 局下落後 1 分、無人出局一二壘，成功率要約 73% 才划算；
+    """短打要把失敗算進來：9 局下落後 1 分、無人出局一二壘，成功率（含短打上壘、失敗用歷史平均）要約 59% 才划算；
     三壘有人時改稱搶分短打。"""
     import tactics
     import wp_tactics
     r = wp_tactics.compare(9, 1, 0, 3, -1)
     m = next(o for o in r["options"] if o["key"] == "bunt")["model"]
-    assert m["p_star_wp"] == pytest.approx(0.727, abs=0.005)
+    assert m["p_star_wp"] == pytest.approx(0.586, abs=0.005)
+    assert m["expected_value"] > r["baseline"]["W"]  # 以歷史成功率短打，贏球機會高於正常打擊
     assert m["fail_value"] < r["baseline"]["W"] < m["ideal_value"]
     rates = tactics.bunt_success_rates()
     assert rates[1]["n"] == 1410 and rates[1]["pct_ideal"] == pytest.approx(0.550, abs=0.002)
