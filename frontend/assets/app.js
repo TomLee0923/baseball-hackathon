@@ -421,7 +421,9 @@
     const skipped = [];
     const st = o.steal, bu = o.bunt;
     if (st && st.available) {
-      if (st.model.expected_value != null) cands.push({ key: "steal", label: (pl && pl.role === "runner" ? "陳晨威" : "") + st.name.replace(/^.*?(盜[二三本]壘)$/, "$1"), v: st.model.expected_value });
+      const sn = st.history && st.history.success ? st.history.success.n : 0;
+      if (sn < 30) skipped.push(`${st.name.replace(/^.*?(盜[二三本]壘)$/, "$1")}（這個局面四季只跑過 ${int(sn)} 次，成功率估不準）`);
+      else if (st.model.expected_value != null) cands.push({ key: "steal", label: (pl && pl.role === "runner" ? "陳晨威" : "") + st.name.replace(/^.*?(盜[二三本]壘)$/, "$1"), v: st.model.expected_value });
       else skipped.push("盜壘（歷史樣本太少）");
     }
     if (bu && bu.available && bu.model) {
@@ -471,6 +473,9 @@
       const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
       const chip2 = gap2 > 0.03 ? "陳晨威跑就划算" : gap2 < -0.03 ? "陳晨威跑也不划算" : leanChip(gap2, "略划算", "略不划算");
       const why = st ? `他四季盜壘 ${int(st.k)}/${int(st.n)}，拉回後 ${pct(st.player, 0)}；這個局面約 ${pct(me, 0)}，一般跑者 ${pct(wo.model.p_used_league, 0)}。` : "";
+      if (!(s && s.n >= 30)) return decisionCard("steal", "mid", name,
+        `成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`,
+        `這個局面四季只跑過 ${int(s ? s.n : 0)} 次，「陳晨威約 ${pct(me, 0)}」是從全聯盟同類盜壘推來的，那是教練挑好時機才跑的結果，所以不列入建議。`, "很少人在這裡跑，不列入建議");
       return decisionCard("steal", tone2, name, `成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`, why, chip2);
     }
     if (ps >= 1) return decisionCard("steal", "no", name, "不建議跑", `這個比分下，就算一定成功，贏球機會也不會變高；被抓的代價比較大。${plRun ? meLine + "跑再快也不划算。" : batLine}`, "不划算");
@@ -478,11 +483,12 @@
     const L = t.history.league_same_target;
     const fewLeague = !(s && s.n >= 30) && (!L || L.n < 30);
     const gap = lg == null || fewLeague ? 0 : lg - ps;
-    const tone = fewLeague ? "mid" : gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
-    const chip = fewLeague ? "歷史太少人跑，無法判斷" : gap > 0.03 ? "一般跑者就划算" : gap < -0.03 ? "一般跑者不划算" : leanChip(gap, "一般跑者略划算", "一般跑者略不划算");
+    const tone = fewLeague || !(s && s.n >= 30) ? "mid" : gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
+    const fewHere = !(s && s.n >= 30);
+    const chip = fewLeague ? "歷史太少人跑，無法判斷" : fewHere ? "很少人在這裡跑，不列入建議" : gap > 0.03 ? "一般跑者就划算" : gap < -0.03 ? "一般跑者不划算" : leanChip(gap, "一般跑者略划算", "一般跑者略不划算");
     const seen = s && s.n >= 30 ? `歷史上這個局面跑了 ${int(s.n)} 次，成功 ${pct(s.pct, 0)}。`
       : fewLeague ? `四季全聯盟只有 ${int(L ? L.n : 0)} 次${t.model.success_state.includes("得 1 分") ? "盜本壘" : "同類盜壘"}，樣本太少，看不出一般成功率。`
-      : `這個局面樣本少，參考全聯盟同類盜壘 ${pct(lg, 0)}。`;
+      : `這個局面四季只跑過 ${int(s ? s.n : 0)} 次。全聯盟同類盜壘 ${pct(lg, 0)}，但那是教練挑好時機才跑的結果，不代表這裡隨時跑都有這個成功率，所以不列入建議。`;
     const reLine = plBat ? batLine
       : wo && t.model.p_star != null ? `只看這半局平均得分的話，門檻是 ${pct(t.model.p_star, 0)}。` : "";
     return decisionCard("steal", tone, name, `跑者成功率要超過 <span class="num">${pct(ps, 0)}</span> 才值得跑`, `${seen}${reLine}`, chip);
