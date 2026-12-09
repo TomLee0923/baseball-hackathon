@@ -183,7 +183,7 @@ def profile(pid: str = "chen_chenwei") -> dict:
         nb, r = tactics.advance_all(b)
         m = bunts["bases"] == b
         ideal |= m & (n_outs == bunts["outs"] + 1) & (n_bases == nb) & (runs >= r)
-    better = n_outs == bunts["outs"]  # 沒有出局：短打安打、失誤、保送等
+    better = (n_outs == bunts["outs"]) & tactics.bunt_in_play(bunts) & ~ideal  # 短打點進場後沒有出局（不含改打的安打、保送）
     ok = ideal | better
     p_lg_bunt = float(ok.mean())
     mine_b = bunts["batter"] == name
@@ -194,8 +194,8 @@ def profile(pid: str = "chen_chenwei") -> dict:
     k_ideal, k_better = int(ideal[mine_b].sum()), int(better[mine_b].sum())
     p_ideal = (k_ideal + M_BUNT * lg_ideal) / (n_b + M_BUNT)
     p_better = (k_better + M_BUNT * lg_better) / (n_b + M_BUNT)
-    all_bunt_pa = pa[pa["has_bunt_code"] & (pa["batter"] == name)]
-    bunt_hits = int(all_bunt_pa["result"].isin(["1B", "IH"]).sum())
+    all_bunt_pa = obs[obs["has_bunt_code"] & (obs["batter"] == name)]
+    bunt_hits = int((all_bunt_pa["result"].isin(["1B", "IH"]) & tactics.bunt_in_play(all_bunt_pa)).sum())  # 點進場的短打安打
 
     seasons = []
     for y, g in pa[pa["batter"] == name].groupby("season"):

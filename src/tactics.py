@@ -29,11 +29,17 @@ def bunt_label(bases: int) -> str:
     return "搶分短打（三壘跑者衝本壘）" if bases & 4 else "短打（犧牲觸擊）"
 
 
+def bunt_in_play(df) -> "pd.Series":
+    """最後一球是觸擊進場（BUNT）的打席。擺短打後改成揮擊、保送、三振的不算。"""
+    return df["pitch_codes"].fillna("").astype(str).str.rstrip().str.endswith('"BUNT"]')
+
+
 @lru_cache(maxsize=1)
 def bunt_success_rates() -> dict:
     """各壘況（0–1 出局）有觸擊代碼的打席中：
     k_ideal  結果正好是「打者出局、所有跑者各進一壘」（標準犧牲）
-    k_better 沒有出局（短打安打、失誤、保送等），比標準犧牲更好
+    k_better 短打點進場後沒有出局（短打安打、失誤、野選全安全），比標準犧牲更好；
+             擺短打後改打的安打、保送不算（算在其他結果）
     pct      (k_ideal + k_better) / n，和損益兩平成功率比較用
     觸擊代碼也包含界外觸擊後改打的打席。"""
     df = read_observations()
@@ -46,7 +52,7 @@ def bunt_success_rates() -> dict:
         nb, r = advance_all(bases)
         m = b["bases"] == bases
         ideal = m & (n_outs == b["outs"] + 1) & (n_bases == nb) & (runs >= r)
-        better = m & (n_outs == b["outs"])
+        better = m & (n_outs == b["outs"]) & bunt_in_play(b) & ~ideal
         ki, kb, n = int(ideal.sum()), int(better.sum()), int(m.sum())
         k = ki + kb
         lo, hi = wilson(k, n)
