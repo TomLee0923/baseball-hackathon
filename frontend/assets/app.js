@@ -411,13 +411,13 @@
   }
 
   // ----- 總結：直接寫出贏球機會最高的選項 -----
-  // 正常打擊（特化時是讓陳晨威打）、短打、盜壘各用「以歷史（或陳晨威）成功率嘗試」的贏球機會比較。
+  // 正常打擊、短打、盜壘各用「以歷史（或陳晨威）成功率嘗試」的贏球機會比較。
   // 差距 ≥ 1 個百分點：建議；0.3–1：略好；< 0.3：差不多（仍寫出略高的那個）。
   const leanChip = (gap, yes, no) => (Math.abs(gap) < 0.01 ? "幾乎打平" : gap > 0 ? yes : no);
   function summaryCard(w) {
     const pl = CTX.pl, W0 = w.baseline.W;
     const o = Object.fromEntries(w.options.map((x) => [x.key, x]));
-    const cands = [{ key: "normal", label: pl && pl.role === "batter" ? "讓陳晨威打" : "正常打擊", v: W0 }];
+    const cands = [{ key: "normal", label: "正常打擊", v: W0 }];
     const skipped = [], notes = [];
     const st = o.steal, bu = o.bunt;
     if (st && st.available) {
@@ -426,12 +426,12 @@
       const meRun = pl && pl.role === "runner" && st.model.p_used_league != null;
       if (st.model.expected_value == null) skipped.push("盜壘（歷史樣本太少）");
       else if (sn >= 30 || meRun) {
-        cands.push({ key: "steal", label: (meRun ? "陳晨威" : "") + sName, v: st.model.expected_value });
-        if (sn < 30) notes.push(`陳晨威${sName}：這個局面四季只跑過 ${int(sn)} 次，用他的盜壘能力推估成功率約 ${pct(st.model.p_used, 0)}，假設是挑好時機才跑`);
+        cands.push({ key: "steal", label: sName, v: st.model.expected_value });
+        if (sn < 30) notes.push(`${sName}在這個局面四季只跑過 ${int(sn)} 次，用他的盜壘能力推估成功率約 ${pct(st.model.p_used, 0)}，假設是挑好時機才跑`);
       } else skipped.push(`${sName}（這個局面四季只跑過 ${int(sn)} 次，成功率估不準；若照全聯盟同類 ${pct(st.model.p_used, 0)} 去跑，贏球機會約 ${pct(st.model.expected_value, 1)}，僅供參考）`);
     }
     if (bu && bu.available && bu.model) {
-      if (bu.model.expected_value != null) cands.push({ key: "bunt", label: pl && pl.role === "batter" ? "叫陳晨威短打" : "短打", v: bu.model.expected_value });
+      if (bu.model.expected_value != null) cands.push({ key: "bunt", label: "短打", v: bu.model.expected_value });
       else skipped.push("短打（歷史樣本太少）");
     }
     if (cands.length < 2) return "";
@@ -475,7 +475,7 @@
       const me = wo.model.p_used, st = CTX.prof ? CTX.prof.steal : null;
       const gap2 = me - ps;
       const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
-      const chip2 = gap2 > 0.03 ? "陳晨威跑就划算" : gap2 < -0.03 ? "陳晨威跑也不划算" : leanChip(gap2, "略划算", "略不划算");
+      const chip2 = gap2 > 0.03 ? "他跑就划算" : gap2 < -0.03 ? "他跑也不划算" : leanChip(gap2, "略划算", "略不划算");
       const why = st ? `他四季盜壘 ${int(st.k)}/${int(st.n)}，拉回後 ${pct(st.player, 0)}；這個局面約 ${pct(me, 0)}，一般跑者 ${pct(wo.model.p_used_league, 0)}。` : "";
       if (!(s && s.n >= 30)) return decisionCard("steal", tone2, name,
         `成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`,
@@ -526,16 +526,16 @@
     const lgTh = plB ? (lgP == null || lgP >= 1 ? "一般打者就算全成功也不划算" : lgP <= 0 ? "一般打者失敗也不吃虧" : `一般打者門檻 ${pct(lgP, 0)}`) : "";
     const runNote = plR ? "<br>陳晨威在壘上，這張卡的打者當作一般打者。" : "";
     // 卡片只放兩行：成功／失敗後的變化、歷史（或他的）成功率；細節放在「盜壘和短打的勝率是怎麼算的」
-    const swing = plB ? `讓陳晨威打 <span class="num">${fmt(W0)}</span>｜` : "";
+    const swing = plB ? `正常打擊 <span class="num">${fmt(W0)}</span>｜` : "";
     const both = `${swing}成功 <span class="num">→ ${fmt(sVal)}</span>｜失敗 <span class="num">→ ${fmt(fVal)}</span>（${unit}）`;
     const hist = enough ? `<br>歷史上這個壘況短打成功 ${pct(sr.pct, 0)}（${int(sr.n)} 次，含短打上壘 ${pct(sr.pct_better, 0)}）。`
       : `<br>這個壘況歷史上只有 ${int(sr.n || 0)} 次短打，樣本太少。`;
-    if (ps == null || ps >= 1) return decisionCard("bunt", "no", name, plB ? "不建議短打，讓陳晨威打" : "不建議短打",
-      `就算一定成功，${unit}也比不上${plB ? "讓陳晨威打" : "正常打擊"}。<br>${both}${runNote}`, "成功了也不划算");
+    if (ps == null || ps >= 1) return decisionCard("bunt", "no", name, "不建議短打",
+      `就算一定成功，${unit}也比不上正常打擊。<br>${both}${runNote}`, "成功了也不划算");
     if (plB && ps > 0 && m.player_success != null) {
       const gap2 = m.player_success - ps;
       const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
-      const chip2 = gap2 > 0.03 ? "陳晨威短打划算" : gap2 < -0.03 ? "讓陳晨威打比較好" : leanChip(gap2, "短打略好", "讓他打略好");
+      const chip2 = gap2 > 0.03 ? "短打划算" : gap2 < -0.03 ? "正常打擊比較好" : leanChip(gap2, "短打略好", "正常打擊略好");
       const d2 = `讓他打 <span class="num">${pct(m.W_swing, 1)}</span>｜他短打 <span class="num">${pct(m.W_bunt_player, 1)}</span>（贏球機會）`
         + `<br>他短打成功約 ${pct(m.player_success, 0)}（其中上壘 ${pct(m.player_better, 0)}）；${lgTh}。`;
       return decisionCard("bunt", tone2, name, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(m.player_success, 0)}</span>`, d2, chip2);
