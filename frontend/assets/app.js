@@ -367,14 +367,28 @@
         <div class="fact"><span class="v num">${f3(hand.L.AVG)}/${f3(hand.L.OBP)}/${f3(hand.L.SLG)}</span><span class="k">對左投（${int(hand.L.n_pa)} 打席，計算用）</span></div>
       </div>
       <p class="small muted">箭頭左邊是他的原始比例，右邊是往聯盟平均拉回後、計算用的數字。觸擊動作的打席共 ${p.bunt.bunt_pa_all} 次，其中 ${p.bunt.bunt_hits} 次是安打。${esc(p.steal.detail)}。</p>`;
-    return `<p class="lede">特化模式只換掉一件事：${pl.role === "batter" ? "<b>這個打席的打者</b>改成陳晨威（用他的打擊結果分布、雙殺比例、短打成功率與短打上壘比例，以及他上壘後的盜壘價值）" : "<b>盜壘的跑者</b>改成陳晨威（用他的盜壘成功率）"}。其他打者、跑者、投手、守備仍當作聯盟平均。</p>
+    const tb = p.batting.table, cat = (c) => tb.find((r) => r.cat === c);
+    const why = `<div class="panel"><h3>為什麼做陳晨威：快又能打，教練最兩難</h3>
+      <p class="small">陳晨威速度快（盜壘拉回後 ${pct(p.steal.player, 0)}、短打上壘比例 ${pct(p.bunt.player_better, 0)}，聯盟 ${pct(p.bunt.league_better, 0)}），
+      又不容易三振、長打不少（三振 ${pct(cat("K").player, 0)}，聯盟 ${pct(cat("K").league, 0)}；三壘安打 ${pct(cat("3B").player, 1)}，聯盟 ${pct(cat("3B").league, 1)}）。
+      壘上有人時，教練常卡在「叫他短打」還是「讓他打」。這個模式就是把兩邊放在同一把尺（贏球機會）上比。</p>
+      <ul class="reading small">
+        <li><b>讓他打</b>：用他八種打擊結果的比例（含三振、長打、雙殺），每種結果之後的贏球機會加權平均；他保送或安打上壘後，如果盜壘划算，也把那部分價值算進來。</li>
+        <li><b>叫他短打</b>：分成犧牲成功、短打上壘、失敗三種，用他自己的比例；失敗用歷史上失敗短打之後的實際局面（含雙殺）。</li>
+        <li><b>結論</b>：短打的贏球機會高過讓他打，才建議短打；卡片上換成「成功率要超過多少」。</li>
+      </ul>
+      <p class="small muted"><b>Rebas 進階數據怎麼用：</b>攻擊指數 OPS、攻擊指數+ OPS+、加權製造得分+ wRC+ 都是把同一批打擊結果濃縮成一個數字，模型已直接用八種結果，不重複放入，只用來介紹他（2026 年 wRC+ 131、OPS+ 137）。
+      情境得分能力 RE24、勝率提升 WPA 是實際發生的結果，含運氣和教練用法，所以不當輸入，拿來驗證模型（見下方「模型準不準」）。</p></div>`;
+    return `${why}<p class="lede">特化模式只換掉一件事：${pl.role === "batter" ? "<b>這個打席的打者</b>改成陳晨威（用他的打擊結果分布、雙殺比例、短打成功率與短打上壘比例，以及他上壘後的盜壘價值）" : "<b>盜壘的跑者</b>改成陳晨威（用他的盜壘成功率）"}。其他打者、跑者、投手、守備仍當作聯盟平均。</p>
       ${pl.role === "runner" ? facts : ""}
       <div class="panel table-wrap"><h3>各年度（打擊率／上壘率／長打率）</h3><table><thead><tr><th>年度</th><th class="r">打席</th><th class="r">打擊率</th><th class="r">上壘率</th><th class="r">長打率</th><th class="r">全壘打</th><th>來源</th></tr></thead>
         <tbody>${p.seasons.map((x) => `<tr><td>${x.season}</td><td class="n">${int(x.PA)}</td><td class="n">${f3(x.AVG)}</td><td class="n">${f3(x.OBP)}</td><td class="n">${f3(x.SLG)}</td><td class="n">${x.HR}</td><td class="small">${esc(x.source)}</td></tr>`).join("")}</tbody></table></div>
       <div class="panel table-wrap"><h3>一個打席打出什麼（不含觸擊打席）</h3><table><thead><tr><th>結果</th><th class="r">陳晨威${hk === "any" ? "" : (hk === "R" ? "對右投" : "對左投")}（計算用）</th><th class="r">聯盟平均</th><th class="r">差距</th></tr></thead><tbody>${rows}</tbody></table>
         <p class="small muted">2023–2026 四季共 ${int(p.batting.n_pa)} 個打席（逐打席資料），再加 ${p.batting.shrink_m} 個「聯盟平均打席」拉回，避免把運氣當成能力。</p></div>
       ${pl.role === "batter" ? facts : ""}
-      <div class="callout neutral small"><b>模型準不準？</b>在他 2023–2026 實際遇到的 ${int(bt.n)} 個局面，模型預測他每個打席比聯盟平均多貢獻 <b>${f3(bt.predicted_per_pa)}</b> 分，實際是 <b>${f3(bt.actual_per_pa)}</b> 分（合計 ${bt.predicted_total} vs ${bt.actual_total} 分）。${esc(bt.note)}</div>
+      <div class="callout neutral small"><b>模型準不準？</b>在他 2023–2026 實際遇到的 ${int(bt.n)} 個局面，模型預測他每個打席比聯盟平均多貢獻 <b>${f3(bt.predicted_per_pa)}</b> 分，實際是 <b>${f3(bt.actual_per_pa)}</b> 分（合計 ${bt.predicted_total} vs ${bt.actual_total} 分）。
+        ${bt.by_season ? `<table class="small" style="margin-top:6px"><thead><tr><th>年度</th><th class="r">模型預測</th><th class="r">實際</th><th class="r">Rebas RE24</th><th class="r">Rebas 扣聯盟平均</th></tr></thead><tbody>${bt.by_season.map((r) => `<tr><td>${r.season}</td><td class="n">${r.predicted.toFixed(1)}</td><td class="n">${r.actual.toFixed(1)}</td><td class="n">${r.rebas_re24.toFixed(1)}</td><td class="n">${r.rebas_vs_league.toFixed(1)}</td></tr>`).join("")}</tbody></table>
+        <span class="muted">Rebas 的得分表比中職實際得分高一些，平均打席的 RE24 是負的，扣掉聯盟平均後才和我們同一個基準。</span>` : ""}</div>
       <p class="small"><b>沒有拿來計算的：</b></p><ul class="reading">${p.not_used.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
       <p class="small muted">2026 分項（Rebas 球員頁，只列參考）：得點圈 OPS ${f3(p.reference_only.risp_OPS)}、兩出局 ${f3(p.reference_only.by_outs_OPS["2"])}、同場第 3 次對決 ${f3(p.reference_only.times_faced_OPS["3+"])}。${esc(p.source_note)} 2026 逐打席算出的 ${int(p.check_2026.PA)} 個打席、${f3(p.check_2026.AVG)}/${f3(p.check_2026.OBP)}/${f3(p.check_2026.SLG)} 與 Rebas 球員頁一致。</p>`;
   }
@@ -416,15 +430,15 @@
     const lgS = plBat ? wo.model.p_star_wp_league : null;
     const lgTxt = lgS == null ? "" : lgS >= 1 ? "也不划算" : lgS <= 0 ? "都划算" : pct(lgS, 0);
     const same = lgS != null && ps != null && Math.round(lgS * 100) === Math.round(ps * 100);
-    const batLine = plBat ? (same ? `跑的是一般跑者；陳晨威在打擊會讓被抓的代價變大一點，但這個局面門檻和一般打者在打擊時差不多（${lgTxt}）。`
-      : `跑的是一般跑者；陳晨威在打擊，被抓的代價比較大，一般打者在打擊時門檻是 ${lgTxt}。`) : "";
+    const batLine = plBat ? (same ? `跑的是一般跑者；陳晨威在打擊，門檻和一般打者在打擊時差不多（${lgTxt}）。`
+      : `跑的是一般跑者；陳晨威在打擊，被抓比較可惜（一般打者在打擊時 ${lgTxt}）。`) : "";
     if (ps == null) return decisionCard("steal", "off", name, "算不出門檻", "成功和失敗後的局面價值相同。");
     if (plRun && ps > 0 && ps < 1) {
       const me = wo.model.p_used, st = CTX.prof ? CTX.prof.steal : null;
       const gap2 = me - ps;
       const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
       const chip2 = gap2 > 0.03 ? "陳晨威跑就划算" : gap2 < -0.03 ? "陳晨威也不夠穩" : "差不多，看捕手和投手";
-      const why = st ? `陳晨威 2023–2026 盜壘 ${int(st.n)} 次、成功 ${int(st.k)} 次（${pct(st.player_raw, 0)}），往聯盟平均拉回後 ${pct(st.player, 0)}；換算到這個局面約 <b>${pct(me, 0)}</b>，一般跑者 ${pct(wo.model.p_used_league, 0)}。` : "";
+      const why = st ? `他四季盜壘 ${int(st.k)}/${int(st.n)}，拉回後 ${pct(st.player, 0)}；這個局面約 ${pct(me, 0)}，一般跑者 ${pct(wo.model.p_used_league, 0)}。` : "";
       return decisionCard("steal", tone2, name, `成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`, why, chip2);
     }
     if (ps >= 1) return decisionCard("steal", "no", name, "不建議跑", `這個比分下，就算一定成功，贏球機會也不會變高；被抓的代價比較大。${plRun ? meLine + "跑再快也不划算。" : batLine}`, "不划算");
@@ -435,7 +449,7 @@
     const tone = fewLeague ? "mid" : gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
     const chip = fewLeague ? "歷史太少人跑，看跑者和捕手" : gap > 0.03 ? "一般跑者就划算" : gap < -0.03 ? "要比一般跑者更會跑" : "跟一般跑者差不多，看人";
     const seen = s && s.n >= 30 ? `歷史上這個局面跑了 ${int(s.n)} 次，成功 ${pct(s.pct, 0)}。`
-      : fewLeague ? `四季全聯盟只有 ${int(L ? L.n : 0)} 次${t.model.success_state.includes("得 1 分") ? "盜本壘" : "同類盜壘"}（成功 ${int(L ? L.k : 0)} 次），樣本太少，沒辦法拿來判斷一般跑者的成功率。`
+      : fewLeague ? `四季全聯盟只有 ${int(L ? L.n : 0)} 次${t.model.success_state.includes("得 1 分") ? "盜本壘" : "同類盜壘"}，樣本太少，看不出一般成功率。`
       : `這個局面樣本少，參考全聯盟同類盜壘 ${pct(lg, 0)}。`;
     const reLine = plBat ? batLine
       : wo && t.model.p_star != null ? `只看這半局平均得分的話，門檻是 ${pct(t.model.p_star, 0)}。` : "";
@@ -467,23 +481,24 @@
     const plR = useWp && CTX.pl && CTX.pl.role === "runner";
     const name = t.name + (plB ? "（陳晨威）" : "");
     const lgP = plB ? (m.p_star_wp_league_same != null ? m.p_star_wp_league_same : m.p_star_wp_league) : null;
-    const lgTh = plB ? (lgP == null || lgP >= 1 ? "一般打者也不划算" : lgP <= 0 ? "一般打者失敗也不吃虧" : `一般打者的門檻是 ${pct(lgP, 0)}`) : "";
-    const meB = plB && m.player_success != null ? `陳晨威自己的短打成功率約 ${pct(m.player_success, 0)}；${lgTh}。` : "";
-    const runNote = plR ? "陳晨威在壘上，這張卡的打者當作一般打者。" : "";
-    const both = `${plB ? `不短打、讓陳晨威打：${unit} <span class="num">${fmt(W0)}</span>（一般打者 ${fmt(CTX.pl.W_league)}）。` : ""}成功（${okText}）：${unit} <span class="num">${fmt(W0)} → ${fmt(sVal)}</span>；${useWp ? "失敗（歷史平均，含雙殺）" : "失敗（打者出局、跑者沒推進）"}：<span class="num">→ ${fmt(fVal)}</span>。`;
-    const hist = enough ? `歷史上${BASES[basesCode()]}時短打 ${int(sr.n)} 次：做成犧牲 ${pct(sr.pct_ideal, 0)}，另有 ${pct(sr.pct_better, 0)} 是安打、失誤或保送（比犧牲更好），合計 ${pct(sr.pct, 0)}。`
-      : `歷史上${BASES[basesCode()]}時只有 ${int(sr.n || 0)} 次短打，樣本太少，沒辦法估一般成功率。`;
-    if (ps == null || ps >= 1) return decisionCard("bunt", "no", name, plB ? "不建議短打，讓陳晨威打" : "不建議短打", `就算一定成功，${unit}也不會比${plB ? "讓陳晨威打" : "正常打擊"}高。${both}${meB}${runNote}`, "成功了也不划算");
+    const lgTh = plB ? (lgP == null || lgP >= 1 ? "一般打者就算全成功也不划算" : lgP <= 0 ? "一般打者失敗也不吃虧" : `一般打者門檻 ${pct(lgP, 0)}`) : "";
+    const runNote = plR ? "<br>陳晨威在壘上，這張卡的打者當作一般打者。" : "";
+    // 卡片只放兩行：成功／失敗後的變化、歷史（或他的）成功率；細節放在「盜壘和短打的勝率是怎麼算的」
+    const swing = plB ? `讓陳晨威打 <span class="num">${fmt(W0)}</span>｜` : "";
+    const both = `${swing}成功 <span class="num">→ ${fmt(sVal)}</span>｜失敗 <span class="num">→ ${fmt(fVal)}</span>（${unit}）`;
+    const hist = enough ? `<br>歷史上這個壘況短打成功 ${pct(sr.pct, 0)}（${int(sr.n)} 次，含短打上壘 ${pct(sr.pct_better, 0)}）。`
+      : `<br>這個壘況歷史上只有 ${int(sr.n || 0)} 次短打，樣本太少。`;
+    if (ps == null || ps >= 1) return decisionCard("bunt", "no", name, plB ? "不建議短打，讓陳晨威打" : "不建議短打",
+      `就算一定成功，${unit}也比不上${plB ? "讓陳晨威打" : "正常打擊"}。<br>${both}${runNote}`, "成功了也不划算");
     if (plB && ps > 0 && m.player_success != null) {
-      const bt = CTX.prof ? CTX.prof.bunt : null;
       const gap2 = m.player_success - ps;
       const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
       const chip2 = gap2 > 0.03 ? "陳晨威短打划算" : gap2 < -0.03 ? "讓陳晨威打比較好" : "差不多，看守備站位";
-      const hist2 = bt ? `陳晨威 2023–2026 壘上有人時短打 ${int(bt.n)} 次：犧牲 ${int(bt.k_ideal)} 次、短打上壘（安打、失誤、保送）${int(bt.k_better)} 次，合計 ${pct(bt.player_raw, 0)}（聯盟 ${pct(bt.league, 0)}）；往聯盟平均拉回、換算到這個壘況約 <b>${pct(m.player_success, 0)}</b>，其中上壘約 ${pct(m.player_better, 0)}。`
-        + `短打上壘時打者站上一壘、跑者各進一壘，他在一壘還能再盜壘，這些都算進去了。短打的期望贏球機會 <b>${pct(m.W_bunt_player, 1)}</b>，讓他打 ${pct(m.W_swing, 1)}。${lgTh}（同樣算法）。` : "";
-      return decisionCard("bunt", tone2, name, `短打成功率（含短打上壘）要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(m.player_success, 0)}</span>`, both + hist2, chip2);
+      const d2 = `讓他打 <span class="num">${pct(m.W_swing, 1)}</span>｜他短打 <span class="num">${pct(m.W_bunt_player, 1)}</span>（贏球機會）`
+        + `<br>他短打成功約 ${pct(m.player_success, 0)}（其中上壘 ${pct(m.player_better, 0)}）；${lgTh}。`;
+      return decisionCard("bunt", tone2, name, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(m.player_success, 0)}</span>`, d2, chip2);
     }
-    if (ps <= 0) return decisionCard("bunt", "yes", name, "可以短打", `就算失敗，${unit}也不會變低。${both}${meB}${runNote}`, "划算");
+    if (ps <= 0) return decisionCard("bunt", "yes", name, "可以短打", `就算失敗，${unit}也不會變低。<br>${both}${runNote}`, "划算");
     const gap = enough ? sr.pct - ps : 0;
     const tone = !enough ? "mid" : gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
     const chip = !enough ? "歷史樣本太少，看打者" : gap > 0.03 ? "一般短打就划算" : gap < -0.03 ? "要比一般短打更穩" : "跟一般短打差不多，看打者";
@@ -535,6 +550,11 @@
       <p class="layer">損益兩平成功率</p>
       <dl><dt>以勝率計</dt><dd style="color:var(--orange)">${psTxt}</dd>
       <dt>歷史：犧牲或更好<br><span class="small">n = ${int(sr.n || 0)}${(sr.n || 0) < 30 ? "・樣本太少" : `・犧牲 ${pct(sr.pct_ideal, 0)}＋更好 ${pct(sr.pct_better, 0)}`}</span></dt><dd>${sr.n ? pct(sr.pct, 0) : "—"}</dd></dl>
+      ${m.player_success != null ? `<p class="layer">陳晨威打擊時</p>
+      <dl><dt>讓他打</dt><dd>${pct(m.W_swing, 1)}</dd><dt>他短打（期望）</dt><dd>${pct(m.W_bunt_player, 1)}</dd>
+      <dt>他短打成功<br><span class="small">犧牲 ${pct(m.player_ideal, 0)}＋上壘 ${pct(m.player_better, 0)}</span></dt><dd>${pct(m.player_success, 0)}</dd>
+      <dt>一般打者門檻<br><span class="small">同樣算法</span></dt><dd>${m.p_star_wp_league_same == null ? "—" : m.p_star_wp_league_same >= 1 ? "不划算" : pct(m.p_star_wp_league_same, 0)}</dd></dl>
+      <p class="small muted">短打上壘時打者上一壘、跑者各進一壘，他在一壘之後還可以盜壘，都算進去了。</p>` : ""}
       <p class="layer">成功（打者出局、跑者各進一壘）</p>
       <dl><dt>之後局面</dt><dd style="font-family:var(--text);font-size:13px;font-weight:400">${idealText(m)}</dd>
       <dt>贏球機會</dt><dd>${pct(W0, 1)} → ${pct(m.ideal_value, 1)}</dd>

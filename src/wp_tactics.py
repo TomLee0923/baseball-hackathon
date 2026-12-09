@@ -283,12 +283,10 @@ def apply_player(res: dict, inning: int, half: int, outs: int, bases: int, sd: i
                       "W_bunt_player": None if Wbunt is None else round(Wbunt, 4),
                       "p_star_wp_league_same": None if ps_lg is None else round(ps_lg, 4)})
             if ps is not None and 0 < ps < 1:
-                tail = (f"；他自己的短打成功率估計約 {p_me:.0%}（其中短打上壘約 {bs['better']:.0%}），"
-                        f"短打的期望贏球機會 {Wbunt:.1%}") if p_me is not None else ""
+                tail = (f"，他短打 {Wbunt:.1%}；他短打成功約 {p_me:.0%}（其中上壘 {bs['better']:.0%}）") if p_me is not None else ""
                 lg = ("一般打者就算全部成功也不划算" if ps_lg is None or ps_lg >= 1 else
                       "一般打者失敗也不吃虧" if ps_lg <= 0 else f"一般打者 {ps_lg:.0%}")
-                lines.append(f"{b['name']}：不短打、讓{nm}打的贏球機會是 {Wb:.1%}，短打成功率（含短打上壘）要超過 {ps:.0%} 才划算"
-                             f"（{lg}）{tail}。")
+                lines.append(f"{b['name']}：讓{nm}打的贏球機會 {Wb:.1%}{tail}；短打成功率要超過 {ps:.0%} 才划算（{lg}）。")
             elif ps is not None and ps >= 1:
                 lines.append(f"{b['name']}：讓{nm}打的贏球機會（{Wb:.1%}）比短打完全成功還高，不建議短打。")
         s = opts["steal"]
@@ -460,12 +458,12 @@ def reading(base: dict, options: list[dict]) -> list[str]:
             if ps is None or ps >= 1:
                 gate = "就算一定成功，勝率也不會比正常打擊高。"
             elif ps <= 0:
-                gate = "就算失敗（歷史上失敗短打的平均，含雙殺、野選）勝率也不會變低。"
+                gate = "就算失敗（歷史平均，含雙殺）勝率也不會變低。"
             else:
-                gate = f"失敗（歷史上失敗短打的平均，含雙殺、野選）的代價算進來，成功率至少要 {ps:.0%} 才划算"
+                gate = f"算進失敗（歷史平均，含雙殺）後，成功率至少要 {ps:.0%} 才划算"
                 if sr.get("n", 0) >= tactics.MIN_BUNT_N:
-                    gate += (f"；歷史上這個壘況有短打動作的打席，做成犧牲 {sr['pct_ideal']:.0%}、"
-                             f"安打失誤保送等更好的結果 {sr['pct_better']:.0%}，合計約 {sr['pct']:.0%}（{sr['n']} 次）。")
+                    gate += (f"；歷史上這個壘況短打成功 {sr['pct']:.0%}"
+                             f"（犧牲 {sr['pct_ideal']:.0%}＋上壘 {sr['pct_better']:.0%}，{sr['n']} 次）。")
                 else:
                     gate += f"；這個壘況歷史上只有 {sr.get('n', 0)} 次短打，樣本太少。"
             lines.append(head + gate)
