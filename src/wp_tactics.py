@@ -15,9 +15,11 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import players  # noqa: E402
 import tactics  # noqa: E402
 import win_prob as wp  # noqa: E402
 from common import BASES_LABEL, state_label  # noqa: E402
@@ -40,6 +42,90 @@ def transitions() -> pd.DataFrame:
     return v.groupby(["outs", "bases", "kind", "n_outs", "n_bases", "runs"]).size().rename("n").reset_index()
 
 
+@lru_cache(maxsize=1)
+def cat_transitions() -> dict:
+    """特化模式用：正常打擊的打席依打擊結果（8 類）分組後，每個起點局面之後的 (下一出局數, 下一壘況, 得分, 次數)。
+    三壘安打、全壘打直接用規則（跑者全部回來），其他類別用歷史紀錄。
+    滾地出局另外標記是否為雙殺（出局數多 2 個以上），讓雙殺比例可以換成選手自己的。
+    回傳 {"o-b-cat": [[n_outs, n_bases, runs, is_dp, n], ...]}"""
+    df = read_observations()
+    v = df[df["valid_for_re"] & ~df["bunt"] & ~df["steal_attempt"]].copy()
+    v["cat"] = v["result"].map(players.category)
+    v = v[v["cat"].notna() & ~v["cat"].isin(["3B", "HR"])]
+    v["n_outs"] = v["next_outs"].where(~v["next_is_half_end"], 3).fillna(3).astype(int)
+    v["n_bases"] = v["next_bases"].where(~v["next_is_half_end"], 0).fillna(0).astype(int)
+    v["runs"] = v["runs_on_play"].fillna(0).astype(int)
+    v["dp"] = ((v["cat"] == "GB") & (v["n_outs"] - v["outs"] >= 2)).astype(int)
+    g = v.groupby(["outs", "bases", "cat", "n_outs", "n_bases", "runs", "dp"]).size().rename("n").reset_index()
+    out = {}
+    for (o, b, c), rows in g.groupby(["outs", "bases", "cat"]):
+        out[f"{o}-{b}-{c}"] = rows[["n_outs", "n_bases", "runs", "dp", "n"]].astype(int).values.tolist()
+    for o in range(3):
+        for b in range(8):
+            on = bin(b).count("1")
+            out[f"{o}-{b}-3B"] = [[o, 4, on, 0, 1]]
+            out[f"{o}-{b}-HR"] = [[o, 0, on + 1, 0, 1]]
+    return out
+
+
+def batter_delta(inning: int, half: int, outs: int, bases: int, sd: int, tiebreak: bool,
+                 mix: list[float], league_mix: list[float], dp_ratio: float) -> dict:
+    """換成這位打者（而不是聯盟平均打者）來打這個打席，攻擊方勝率當量與這半局得分期望的變化。
+    做法：各打擊結果之後的局面價值用全聯盟紀錄平均（滾地球裡雙殺的比例換成選手的），
+    再分別用選手與聯盟的結果分布加權，相減。局面已結束（三出局或比賽結束）時為 0。"""
+    if outs >= 3 or (half == wp.BOTTOM and inning >= wp.Rules().regulation and sd > 0):
+        return {"dW": 0.0, "dRE": 0.0, "by_cat": []}
+    lookup = re_lookup_all()
+    tr = cat_transitions()
+    dW = dRE = 0.0
+    by_cat = []
+    for c, pp, pl in zip(players.CATS, mix, league_mix):
+        rows = tr[f"{outs}-{bases}-{c}"]
+        vals = [(wp.value_after(inning, half, no, nb, sd, r, tiebreak), tactics.re_value(lookup, no, nb) + r, dp, n)
+                for no, nb, r, dp, n in rows]
+        n_all = sum(x[3] for x in vals)
+        wl = sum(x[0] * x[3] for x in vals) / n_all
+        rl = sum(x[1] * x[3] for x in vals) / n_all
+        wpl, rpl = wl, rl
+        n_dp = sum(x[3] for x in vals if x[2])
+        if c == "GB" and 0 < n_dp < n_all:
+            s_l = n_dp / n_all
+            s_p = min(0.999, s_l * dp_ratio)
+            mw = lambda pick: sum(x[0] * x[3] for x in vals if pick(x)) / sum(x[3] for x in vals if pick(x))  # noqa: E731
+            mr = lambda pick: sum(x[1] * x[3] for x in vals if pick(x)) / sum(x[3] for x in vals if pick(x))  # noqa: E731
+            wpl = s_p * mw(lambda x: x[2]) + (1 - s_p) * mw(lambda x: not x[2])
+            rpl = s_p * mr(lambda x: x[2]) + (1 - s_p) * mr(lambda x: not x[2])
+        dW += pp * wpl - pl * wl
+        dRE += pp * rpl - pl * rl
+        by_cat.append({"cat": c, "W_after": round(wpl, 4), "player": pp, "league": pl})
+    return {"dW": dW, "dRE": dRE, "by_cat": by_cat}
+
+
+@lru_cache(maxsize=None)
+def player_backtest(pid: str = "chen_chenwei") -> dict:
+    """檢查：在他 2023–2026 實際遇到的每個局面，模型預測他比聯盟平均打者多貢獻多少得分期望，
+    和他實際的 RE24（打完後 RE − 打之前 RE ＋ 這個打席得分，四季合併 RE 表）相比。不含觸擊打席。"""
+    prof = players.profile(pid)
+    lookup = re_lookup_all()
+    obs = read_observations()
+    v = obs[obs["valid_for_re"] & ~obs["bunt"]].copy()
+    n_outs = v["next_outs"].where(~v["next_is_half_end"], 3).fillna(3).astype(int)
+    n_bases = v["next_bases"].where(~v["next_is_half_end"], 0).fillna(0).astype(int)
+    v["re24"] = ([tactics.re_value(lookup, a, b) for a, b in zip(n_outs, n_bases)] + v["runs_on_play"].fillna(0)
+                 - [tactics.re_value(lookup, a, b) for a, b in zip(v["outs"], v["bases"])])
+    me = v[v["batter"] == prof["name"]]
+    bat = prof["batting"]
+    cache = {}
+    for o, b in set(zip(me["outs"], me["bases"])):
+        cache[(o, b)] = batter_delta(5, wp.TOP, int(o), int(b), 0, True, bat["mix"]["any"], bat["league_mix"],
+                                     prof["double_play"]["ratio"])["dRE"]
+    pred = float(np.mean([cache[(o, b)] for o, b in zip(me["outs"], me["bases"])]))
+    actual = float(me["re24"].mean() - v["re24"].mean())
+    return {"n": int(len(me)), "predicted_per_pa": round(pred, 4), "actual_per_pa": round(actual, 4),
+            "predicted_total": round(pred * len(me), 1), "actual_total": round(actual * len(me), 1),
+            "note": "實際值＝他的 RE24 平均減聯盟平均（同一張四季 RE 表）。模型略保守：資料往聯盟平均拉回，也沒算他上壘後的跑壘。"}
+
+
 def expected_value(inning: int, half: int, outs: int, bases: int, sd: int, kind: str, tiebreak: bool) -> dict:
     t = transitions()
     t = t[(t["outs"] == outs) & (t["bases"] == bases) & (t["kind"] == kind)]
@@ -59,7 +145,100 @@ def note(n: int) -> str | None:
     return None
 
 
-def compare(inning: int, half: int, outs: int, bases: int, score_diff: int, tiebreak: bool = True) -> dict:
+ROLE_LABEL = {"batter": "在打擊區", "runner": "在壘上（盜壘的跑者）"}
+HAND_LABEL = {"any": "不指定投手", "R": "對右投", "L": "對左投"}
+
+
+def compare(inning: int, half: int, outs: int, bases: int, score_diff: int, tiebreak: bool = True,
+            player: str | None = None, role: str = "batter", hand: str = "any") -> dict:
+    res = compare_general(inning, half, outs, bases, score_diff, tiebreak)
+    if player:
+        apply_player(res, inning, half, outs, bases, score_diff, tiebreak, player, role, hand)
+    return res
+
+
+def apply_player(res: dict, inning: int, half: int, outs: int, bases: int, sd: int, tiebreak: bool,
+                 pid: str, role: str, hand: str) -> None:
+    """特化模式：把選手的個人資料套進通用結果（就地修改 res）。
+    打者：這個打席用他的打擊結果分布 → 「不短打、讓他打」的勝率；盜壘發生在他的打席中，成功、失敗後也還是他打。
+    跑者：盜壘成功率換成他的（個人勝算比套到這個局面的聯盟成功率）。"""
+    if role not in ROLE_LABEL or hand not in HAND_LABEL:
+        raise ValueError("role 必須是 batter / runner，hand 必須是 any / R / L")
+    prof = players.profile(pid)
+    bat = prof["batting"]
+    mix = bat["mix"][hand]
+    lmix = bat["league_mix"]
+    dp_ratio = prof["double_play"]["ratio"]
+    opts = {o["key"]: o for o in res["options"]}
+    W0 = res["baseline"]["W"]
+    info = {"id": pid, "name": prof["name"], "role": role, "role_label": ROLE_LABEL[role],
+            "hand": hand, "hand_label": HAND_LABEL[hand], "W_league": W0}
+    lines = []
+    nm = prof["name"]
+
+    if role == "batter":
+        d = batter_delta(inning, half, outs, bases, sd, tiebreak, mix, lmix, dp_ratio)
+        Wb = W0 + d["dW"]
+        info.update({"W_player": round(Wb, 4), "dW": round(d["dW"], 4), "dRE": round(d["dRE"], 4),
+                     "RE_player": round(res["baseline"]["RE"] + d["dRE"], 4)})
+        res["baseline"]["W_league"] = W0
+        res["baseline"]["W"] = round(Wb, 4)
+        lines.append(f"換{nm}上來打（{HAND_LABEL[hand]}），和聯盟平均打者相比，贏球機會 {d['dW'] * 100:+.1f} 個百分點，"
+                     f"這半局得分期望 {d['dRE']:+.3f} 分。")
+        b = opts["bunt"]
+        if b.get("available") and "model" in b:
+            m = b["model"]
+            ps = tactics.breakeven(Wb, m["ideal_value"], m["fail_value"])
+            sr = m["success_rate"]
+            p_me = players.apply_odds_ratio(sr["pct"], prof["bunt"]["odds_ratio"]) if sr.get("pct") else None
+            m.update({"p_star_wp_league": m["p_star_wp"], "p_star_wp": None if ps is None else round(ps, 4),
+                      "ideal_delta": round(m["ideal_value"] - Wb, 4), "W_swing": round(Wb, 4),
+                      "player_success": None if p_me is None else round(p_me, 4)})
+            if ps is not None and 0 < ps < 1:
+                tail = f"；他自己的短打成功率估計約 {p_me:.0%}" if p_me is not None else ""
+                lines.append(f"{b['name']}：不短打、讓{nm}打的贏球機會是 {Wb:.1%}，短打成功率要超過 {ps:.0%} 才划算"
+                             f"（一般打者 {m['p_star_wp_league']:.0%}）{tail}。")
+            elif ps is not None and ps >= 1:
+                lines.append(f"{b['name']}：讓{nm}打的贏球機會（{Wb:.1%}）比短打完全成功還高，不建議短打。")
+        s = opts["steal"]
+        if s.get("available"):
+            m = s["model"]
+            opt = tactics.steal_option(bases)
+            ds = batter_delta(inning, half, outs, opt["success_bases"], sd + opt["runs"], tiebreak, mix, lmix, dp_ratio)["dW"]
+            df_ = batter_delta(inning, half, outs + 1, opt["fail_bases"], sd, tiebreak, mix, lmix, dp_ratio)["dW"]
+            Ws, Wf = m["W_success"] + ds, m["W_fail"] + df_
+            p_star = (Wb - Wf) / (Ws - Wf) if Ws != Wf else None
+            m.update({"p_star_wp_league": m["p_star_wp"], "W_success": round(Ws, 4), "W_fail": round(Wf, 4),
+                      "p_star_wp": None if p_star is None else round(p_star, 4),
+                      "expected_value": None if m["p_used"] is None else round(m["p_used"] * Ws + (1 - m["p_used"]) * Wf, 4)})
+            if p_star is not None and 0 < p_star < 1:
+                lines.append(f"{s['name']}（{nm}打擊中）：門檻 {p_star:.0%}（一般打者在打擊時 {m['p_star_wp_league']:.0%}）。"
+                             "打者越強，被抓的代價越大、門檻越高。")
+    else:
+        s = opts["steal"]
+        if not s.get("available"):
+            lines.append(f"壘上沒有跑者，{nm}當跑者的情況不適用。")
+        else:
+            m = s["model"]
+            p_lg = m["p_used"]
+            if p_lg is not None:
+                p_me = players.apply_odds_ratio(p_lg, prof["steal"]["odds_ratio"])
+                Ws, Wf = m["W_success"], m["W_fail"]
+                m.update({"p_used_league": p_lg, "p_used": round(p_me, 4),
+                          "p_source": f"{nm}個人盜壘成功率（收縮後 {prof['steal']['player']:.0%}，聯盟 {prof['steal']['league']:.0%}）換算到這個局面",
+                          "expected_value": round(p_me * Ws + (1 - p_me) * Wf, 4)})
+                ps = m.get("p_star_wp")
+                if ps is not None and 0 < ps < 1:
+                    lines.append(f"{s['name']}：門檻 {ps:.0%}；{nm}在這個局面的成功率估計約 {p_me:.0%}"
+                                 f"（一般跑者 {p_lg:.0%}），{'高於' if p_me > ps else '低於'}門檻。")
+    info["reading"] = lines
+    res["player"] = info
+    res["reading"] = lines + [x for x in res["reading"] if not x.startswith("勝率模型假設")] + [
+        f"特化模式：只有{nm}{'這個打席' if role == 'batter' else '的盜壘成功率'}換成他的個人資料，其他打者、跑者、投手仍當作聯盟平均；"
+        "個人資料已往聯盟平均拉回，避免把運氣當能力。歷史平均含教練選擇偏誤，不是因果效果。"]
+
+
+def compare_general(inning: int, half: int, outs: int, bases: int, score_diff: int, tiebreak: bool = True) -> dict:
     if not 0 <= outs <= 2 or not 0 <= bases <= 7:
         raise ValueError("outs 必須為 0–2，bases 必須為 0–7")
     if half == wp.BOTTOM and inning >= 9 and score_diff > 0:
@@ -80,22 +259,27 @@ def compare(inning: int, half: int, outs: int, bases: int, score_diff: int, tieb
 
     bunt_ok = outs < 2 and bases != 0
     bunt = expected_value(inning, half, outs, bases, score_diff, "bunt", tiebreak)
-    b = {"key": "bunt", "name": "短打（犧牲觸擊）", "available": bunt_ok,
+    b = {"key": "bunt", "name": tactics.bunt_label(bases), "available": bunt_ok,
          "history": {**bunt, "delta": None if bunt["value"] is None else round(bunt["value"] - W0, 4), "note": note(bunt["n"]),
                      "definition": "此局面有觸擊代碼的打席（含觸擊失敗後改打），打完後的局面換算勝率再平均"}}
     if bunt_ok:
         nb, runs = tactics.advance_all(bases)
         ideal = va(outs + 1, nb, runs)
+        fail = va(outs + 1, bases, 0)
+        ps = tactics.breakeven(W0, ideal, fail)
         re_ideal = tactics.re_value(lookup, outs + 1, nb) + runs
         b["model"] = {"ideal_state": state_label(outs + 1, nb) if outs + 1 < 3 else "半局結束",
                       "ideal_value": round(ideal, 4), "ideal_delta": round(ideal - W0, 4), "ideal_runs": runs,
+                      "fail_state": state_label(outs + 1, bases) if outs + 1 < 3 else "半局結束",
+                      "fail_value": round(fail, 4), "p_star_wp": None if ps is None else round(ps, 4),
+                      "success_rate": tactics.bunt_success_rates()[bases],
                       "re_ideal_delta": round(re_ideal - v0, 4),
-                      "method": "理想犧牲＝打者出局、所有跑者各進一壘"}
+                      "method": "成功＝打者出局、所有跑者各進一壘；失敗＝打者出局、跑者都沒推進；門檻＝損益兩平成功率"}
     options.append(b)
 
     opt = tactics.steal_option(bases)
     if opt is None:
-        options.append({"key": "steal", "name": "盜壘", "available": False, "reason": "沒有可盜的空壘（無人在壘或滿壘）"})
+        options.append({"key": "steal", "name": "盜壘", "available": False, "reason": "壘上沒有跑者"})
     else:
         re_eval = tactics.steal_option_eval(outs, bases, lookup, v0, None)
         Ws = va(outs, opt["success_bases"], opt["runs"])
@@ -153,12 +337,21 @@ def reading(base: dict, options: list[dict]) -> list[str]:
                 tail = f"；歷史成功率 {pu:.0%}，{'高於' if pu > pw else '低於'}門檻"
             lines.append(f"{o['name']}：以勝率計，成功率至少要 {pw:.0%} 才划算{shift}{tail}。")
         if o["key"] == "bunt" and "ideal_delta" in m:
-            d, dr = m["ideal_delta"], m["re_ideal_delta"]
-            lines.append(
-                f"短打：就算犧牲觸擊完全成功（{'三壘跑者回來得分，' if m.get('ideal_runs') else ''}→ {m['ideal_state']}），勝率變化 {d:+.1%}；"
-                f"同一個結果在得分期望上是 {dr:+.3f} 分。"
-                + ("在這個比分下，理想的犧牲觸擊會提高勝率。" if d > 0.002 else "")
-            )
+            d, dr, ps, sr = m["ideal_delta"], m["re_ideal_delta"], m.get("p_star_wp"), m.get("success_rate") or {}
+            head = (f"{o['name']}：完全成功（{'三壘跑者回來得分，' if m.get('ideal_runs') else ''}→ {m['ideal_state']}）勝率變化 {d:+.1%}，"
+                    f"得分期望 {dr:+.3f} 分。")
+            if ps is None or ps >= 1:
+                gate = "就算一定成功，勝率也不會比正常打擊高。"
+            elif ps <= 0:
+                gate = "就算失敗（打者出局、跑者沒推進）勝率也不會變低。"
+            else:
+                gate = f"失敗（打者出局、跑者沒推進）的代價算進來，成功率至少要 {ps:.0%} 才划算"
+                if sr.get("n", 0) >= tactics.MIN_BUNT_N:
+                    gate += (f"；歷史上這個壘況有短打動作的打席，做成犧牲 {sr['pct_ideal']:.0%}、"
+                             f"安打失誤保送等更好的結果 {sr['pct_better']:.0%}，合計約 {sr['pct']:.0%}（{sr['n']} 次）。")
+                else:
+                    gate += f"；這個壘況歷史上只有 {sr.get('n', 0)} 次短打，樣本太少。"
+            lines.append(head + gate)
     lines.append("勝率模型假設兩隊都是聯盟平均，不含投手、打者與跑者個別能力；歷史平均含教練選擇偏誤，不是因果效果。")
     return lines
 
@@ -206,6 +399,8 @@ def static_bundle() -> dict:
             if o < 2 and b != 0:
                 nb, runs = tactics.advance_all(b)
                 st["bunt"] = {"nb": nb, "runs": runs, "ideal_state": state_label(o + 1, nb) if o + 1 < 3 else "半局結束",
+                              "label": tactics.bunt_label(b), "fail_state": state_label(o + 1, b),
+                              "success_rate": tactics.bunt_success_rates()[b],
                               "re_ideal_delta": round(tactics.re_value(lookup, o + 1, nb) + runs - v0, 4)}
             opt = tactics.steal_option(b)
             if opt is not None:
@@ -215,7 +410,17 @@ def static_bundle() -> dict:
                                "success_state": ev["model"]["success_state"], "fail_state": ev["model"]["fail_state"],
                                "p_star_re": ev["model"]["p_star"], "p_used": ev["model"]["p_used"], "p_source": ev["model"]["p_source"]}
             states[f"{o}-{b}"] = st
+    for o in range(3):
+        for b in range(8):
+            states[f"{o}-{b}"]["RE_exact"] = float(tactics.re_value(lookup, o, b))
+    pl = {}
+    for pid in players.PLAYER_IDS:
+        p = players.profile(pid)
+        pl[pid] = {"name": p["name"], "mix": p["batting"]["mix"], "league_mix": p["batting"]["league_mix"],
+                   "dp_ratio": p["double_play"]["ratio"], "steal_or": p["steal"]["odds_ratio"],
+                   "steal_player": p["steal"]["player"], "steal_league": p["steal"]["league"], "bunt_or": p["bunt"]["odds_ratio"]}
     return {
+        "cats": list(players.CATS), "cat_transitions": cat_transitions(), "players": pl,
         "R_MAX": wp.R_MAX, "D_MAX": wp.D_MAX, "MIN_TRANSITIONS": MIN_TRANSITIONS,
         "dists": {f"{s}-{o}-{b}": [round(float(x), 8) for x in v] for (s, o, b), v in dists.items() if s != "all"},
         "transitions": trans, "states": states,

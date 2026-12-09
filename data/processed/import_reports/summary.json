@@ -1,84 +1,91 @@
 {
-  "n_files": 1020,
-  "n_games": 1020,
+  "n_files": 1380,
+  "n_games": 1380,
   "games_by_season": {
     "2023": 300,
     "2024": 360,
-    "2025": 360
+    "2025": 360,
+    "2026": 360
   },
-  "n_rows": 77956,
+  "n_rows": 105224,
   "record_type_counts": {
-    "plate_appearance": 77490,
-    "baserunning_inning_end": 291,
-    "tiebreak_runner_placeholder": 85,
-    "substitution_only": 80,
-    "game_ended_mid_pa": 10
+    "plate_appearance": 104581,
+    "baserunning_inning_end": 390,
+    "tiebreak_runner_placeholder": 122,
+    "substitution_only": 120,
+    "game_ended_mid_pa": 11
   },
   "quality_flag_counts": {
-    "empty_result": 466
+    "empty_result": 643
   },
   "result_counts": {
-    "FO": 19213,
-    "GO": 13868,
-    "1B": 13605,
-    "SO": 13117,
-    "uBB": 5888,
-    "2B": 2935,
-    "FC": 2346,
-    "GIDP": 1561,
-    "HR": 1064,
-    "HBP": 995,
-    "SH": 894,
-    "E": 760,
-    "SF": 655,
-    "(空)": 466,
-    "3B": 350,
-    "IBB": 128,
-    "SH_E": 53,
-    "SH_FC": 34,
-    "ID": 8,
-    "SF_E": 6,
-    "IH": 4,
+    "FO": 26378,
+    "GO": 18757,
+    "1B": 18373,
+    "SO": 17436,
+    "uBB": 7996,
+    "2B": 3846,
+    "FC": 3181,
+    "GIDP": 2060,
+    "HR": 1342,
+    "HBP": 1317,
+    "SH": 1192,
+    "E": 996,
+    "SF": 927,
+    "(空)": 643,
+    "3B": 470,
+    "IBB": 169,
+    "SH_E": 67,
+    "SH_FC": 39,
+    "ID": 12,
+    "SF_E": 9,
+    "GIDP_E": 5,
+    "IH": 5,
     "H": 3,
-    "GIDP_E": 2,
     "TP": 1
   },
   "runner_type_counts_by_season": {
     "ADVANCE": {
       "2023": 8214,
       "2024": 9785,
-      "2025": 9096
+      "2025": 9096,
+      "2026": 9274
     },
     "ADVANCED": {
       "2023": 0,
       "2024": 0,
-      "2025": 1
+      "2025": 1,
+      "2026": 0
     },
     "CS": {
       "2023": 177,
       "2024": 187,
-      "2025": 239
+      "2025": 239,
+      "2026": 213
     },
     "CS_E": {
       "2023": 0,
       "2024": 2,
-      "2025": 3
+      "2025": 3,
+      "2026": 1
     },
     "PO": {
       "2023": 26,
       "2024": 21,
-      "2025": 38
+      "2025": 38,
+      "2026": 31
     },
     "SB": {
       "2023": 392,
       "2024": 438,
-      "2025": 508
+      "2025": 508,
+      "2026": 502
     }
   },
   "game_outcomes": {
-    "home_win": 537,
-    "away_win": 468,
-    "tie": 15
+    "home_win": 713,
+    "away_win": 649,
+    "tie": 18
   },
   "errors": [],
   "duplicates": []

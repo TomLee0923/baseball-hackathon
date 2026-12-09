@@ -5,6 +5,7 @@
   // ---------------- State ----------------
   const S = {
     outs: 0, r1: true, r2: false, r3: false, inning: 8, diff: -1, half: "top", tiebreak: true,
+    mode: "general", player: "chen_chenwei", role: "batter", hand: "any",
     wpHalf: "bottom", open: new Set(),
     filterOn: false, f: { inningMin: "", inningMax: "", diffMin: "", diffMax: "", seasons: [] },
     reSeason: "all",
@@ -45,7 +46,7 @@
     { label: "延長 10 局上同分", o: 0, b: 2, inning: 10, half: "top", diff: 0 },
     { label: "比賽剛開始", o: 0, b: 0, inning: 1, half: "top", diff: 0 },
   ];
-  const pp = (x, d = 1) => (x == null ? "—" : (x > 0 ? "+" : x < 0 ? "−" : "±") + Math.abs(x * 100).toFixed(d) + " 個百分點");
+  const pp = (x, d = 1) => { if (x == null) return "—"; const v = Number((x * 100).toFixed(d)); return (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(d) + " 個百分點"; };
   const gameOver = () => S.half === "bottom" && S.inning >= 9 && S.diff > 0;
   const noteTag = (n) => (n ? `<span class="tag warn">${esc(n)}</span>` : "");
   const $ = (sel) => document.querySelector(sel);
@@ -58,7 +59,7 @@
     if (STATIC) {
       const key = {
         "/api/meta": "meta", "/api/re-table": "reTable", "/api/steals": "steals", "/api/bunts": "bunts", "/api/quality": "quality",
-        "/api/wp-validation": "wpValidation", "/api/wp-steal-grid": "wpStealGrid",
+        "/api/wp-validation": "wpValidation", "/api/wp-steal-grid": "wpStealGrid", "/api/players": "players",
         "/api/wp-table?half=top": "wpTableTop", "/api/wp-table?half=bottom": "wpTableBottom",
       }[path];
       if (!key || STATIC[key] == null) return Promise.reject(new Error("離線版沒有這項資料"));
@@ -72,6 +73,7 @@
   }
   function requestBody() {
     const body = { inning: S.inning, score_diff: S.diff, half: S.half, tiebreak: S.tiebreak, outs: S.outs, runner_on_first: S.r1, runner_on_second: S.r2, runner_on_third: S.r3 };
+    if (S.mode === "player") Object.assign(body, { player: S.player, role: S.role, pitcher_hand: S.role === "batter" ? S.hand : "any" });
     if (S.filterOn && !STATIC) {
       const n = (v) => (v === "" || v == null ? null : Number(v));
       body.filters = { inning_min: n(S.f.inningMin), inning_max: n(S.f.inningMax), diff_min: n(S.f.diffMin), diff_max: n(S.f.diffMax), seasons: S.f.seasons };
@@ -83,6 +85,7 @@
       const key = `${body.outs}-${(body.runner_on_first ? 1 : 0) + (body.runner_on_second ? 2 : 0) + (body.runner_on_third ? 4 : 0)}`;
       return structuredClone(STATIC[path === "/api/scenario" ? "scenario" : "tactics"][key]);
     }
+    if (path !== "/api/win-prob") { body = { ...body }; delete body.player; delete body.role; delete body.pitcher_hand; }
     const k = path + JSON.stringify(body);
     if (memo.has(k)) return memo.get(k);
     const p = fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(async (r) => {
@@ -149,7 +152,7 @@
     const fd = STATIC ? "disabled" : "";
     $("#board").innerHTML = `
       <h2>現在的比賽情況</h2>
-      <p class="board-summary">第 ${S.inning} 局${halfText(S.half)}・${diffShort(S.diff)}<br>${stateTitle(S.outs, b)}</p>
+      <p class="board-summary">第 ${S.inning} 局${halfText(S.half)}・${diffShort(S.diff)}<br>${stateTitle(S.outs, b)}${S.mode === "player" ? `<br><span class="mode-tag">特化：陳晨威${S.role === "batter" ? "打擊" : "跑壘"}</span>` : ""}</p>
       <details class="presets-dark" ${S.open.has("presets") ? "open" : ""} data-key="presets"><summary>常見情境，一鍵帶入</summary>
         <div>${PRESETS.map((x, i) => `<button type="button" data-preset-q="${i}">${x.label}</button>`).join("")}</div></details>
       <p class="hint">點壘包放跑者，點燈號設定出局數</p>
@@ -173,6 +176,16 @@
         <label class="switch tb"><input type="checkbox" id="tb-on" ${S.tiebreak ? "checked" : ""}><span>延長賽每半局從二壘有人開始（2024 年起的突破僵局規則）</span></label>
         ${gameOver() ? `<p class="ctx-note" style="color:#f1b48f">第 9 局起下半局主隊已經領先，比賽在這之前就結束了。</p>` : ""}
       </div>
+      <div class="mode-box">
+        <div class="half-row"><span id="lab-mode">計算模式</span>
+          <div class="seg-dark" role="group" aria-labelledby="lab-mode"><button type="button" data-mode="general" aria-pressed="${S.mode === "general"}">通用</button><button type="button" data-mode="player" aria-pressed="${S.mode === "player"}">特化：陳晨威</button></div></div>
+        ${S.mode === "player" ? `
+        <div class="half-row"><span id="lab-role">陳晨威現在</span>
+          <div class="seg-dark" role="group" aria-labelledby="lab-role"><button type="button" data-role="batter" aria-pressed="${S.role === "batter"}">在打擊區</button><button type="button" data-role="runner" aria-pressed="${S.role === "runner"}">在壘上跑壘</button></div></div>
+        ${S.role === "batter" ? `<div class="half-row"><span id="lab-hand">對方投手</span>
+          <div class="seg-dark three" role="group" aria-labelledby="lab-hand">${[["any", "不指定"], ["R", "右投"], ["L", "左投"]].map(([k, t]) => `<button type="button" data-hand="${k}" aria-pressed="${S.hand === k}">${t}</button>`).join("")}</div></div>` : ""}
+        <p class="ctx-note">${S.role === "batter" ? "這個打席由陳晨威打：用他 2023–2026 的打擊結果、雙殺比例和短打成功率；壘上跑者當作一般跑者。" : `陳晨威是${b ? "最前面要盜壘的跑者" : "跑者——請先在壘包放跑者"}：盜壘成功率用他自己的；打者當作一般打者。`}</p>` : `<p class="ctx-note">兩隊都當作聯盟平均水準的打者和跑者。</p>`}
+      </div>
       <div class="filters">
         <label class="switch"><input type="checkbox" id="f-on" ${S.filterOn ? "checked" : ""} ${fd}>
           <span>只看相似比賽的歷史紀錄<br><small>例如只看 7–9 局、落後 0–1 分的比賽；樣本會變少，只拿來對照</small></span></label>
@@ -182,7 +195,7 @@
           <label>局數到<input type="number" min="1" max="20" data-f="inningMax" value="${S.f.inningMax}"></label>
           <label>分差從<input type="number" min="-30" max="30" data-f="diffMin" value="${S.f.diffMin}"></label>
           <label>分差到<input type="number" min="-30" max="30" data-f="diffMax" value="${S.f.diffMax}"></label>
-          <div class="wide seasons" role="group" aria-label="賽季">${[2023, 2024, 2025].map((y) => `<label><input type="checkbox" data-season="${y}" ${S.f.seasons.includes(y) ? "checked" : ""}>${y}</label>`).join("")}</div>
+          <div class="wide seasons" role="group" aria-label="賽季">${[2023, 2024, 2025, 2026].map((y) => `<label><input type="checkbox" data-season="${y}" ${S.f.seasons.includes(y) ? "checked" : ""}>${y}</label>`).join("")}</div>
           <div class="wide"><button type="button" class="seg-like" id="f-near" style="background:var(--navy-2);border:1px solid var(--navy-3);color:#fff;border-radius:4px;padding:5px 10px;cursor:pointer;font-size:13px">用現在的局數和比分（前後各差 1）</button></div>
         </div>
       </div>`;
@@ -222,6 +235,12 @@
     }
     const hb = e.target.closest("[data-half]");
     if (hb) { S.half = hb.dataset.half; changed(); return; }
+    const mb = e.target.closest("[data-mode]");
+    if (mb) { S.mode = mb.dataset.mode; changed(); return; }
+    const rb = e.target.closest("[data-role]");
+    if (rb) { S.role = rb.dataset.role; changed(); return; }
+    const hd = e.target.closest("[data-hand]");
+    if (hd) { S.hand = hd.dataset.hand; changed(); return; }
     if (e.target.id === "f-near") {
       S.f.inningMin = Math.max(1, S.inning - 1); S.f.inningMax = Math.min(20, S.inning + 1);
       S.f.diffMin = S.diff - 1; S.f.diffMax = S.diff + 1; changed();
@@ -253,13 +272,14 @@
     const token = ++queryToken;
     const main = $("#main");
     const body = requestBody();
-    let sc, tc, wpr;
+    let sc, tc, wpr, prof;
     const wpReq = gameOver() ? Promise.resolve({ error: "第 9 局起下半局主隊已領先，比賽已經結束，沒有勝率可算。" })
       : STATIC ? Promise.resolve(offlineWP(body))
       : gameOver() ? Promise.resolve({ error: "第 9 局起下半局主隊已領先，比賽已經結束，沒有勝率可算。" })
       : post("/api/win-prob", body).catch((err) => ({ error: err.message }));
     try {
-      [sc, tc, wpr] = await Promise.all([post("/api/scenario", body), post("/api/tactics", body), wpReq]);
+      [sc, tc, wpr, prof] = await Promise.all([post("/api/scenario", body), post("/api/tactics", body), wpReq,
+        S.mode === "player" ? get("/api/players").then((x) => x.players.find((p) => p.id === S.player)).catch(() => null) : null]);
     } catch (err) {
       if (token === queryToken) main.innerHTML = errorBox(err);
       return;
@@ -271,19 +291,23 @@
     const seasons = Object.entries(re.by_season || {});
     const wpOk = wpr && !wpr.static && !wpr.error;
     const W = wpOk ? wpr.win_prob.batting : null;
+    const PL = wpOk && wpr.player ? wpr.player : null;
+    CTX = { pl: PL, prof };
     const more = (key, title, body) => `<details class="more" data-key="${key}" ${S.open.has(key) ? "open" : ""}><summary>${title}</summary><div class="more-body">${body}</div></details>`;
     main.innerHTML = `
       ${guideBox()}
       <h1 class="situation">第 ${S.inning} 局${halfText(S.half)}，${diffText(S.diff)}，${stateTitle(o, b)}</h1>
       ${gameOver() ? `<div class="callout">第 9 局起下半局主隊已經領先，比賽在這之前就結束了，下面只列這個壘況的一般數字。</div>` : ""}
-      <h2 class="sec">可以怎麼做</h2>
+      ${PL ? playerBanner(PL, prof, re) : S.mode === "player" && !wpOk ? `<div class="callout">特化模式需要勝率模型，現在算不出來，下面是通用結果。</div>` : ""}
+      <h2 class="sec">該短打嗎？該盜壘嗎？</h2>
       <div class="decide">${stealDecision(wpOk ? wpr : null, tc)}${buntDecision(wpOk ? wpr : null, tc)}</div>
-      <p class="basis">${wpOk ? `以「贏球機會」計算，已把局數、上下半局和比分算進去；兩隊都當作聯盟平均水準。${STATIC ? "（離線版：在這台電腦上計算）" : ""}` : STATIC ? "離線版沒有載入勝率資料，上面改用「這半局平均得分」判斷，沒有考慮局數和比分。" : wpr && wpr.error ? esc(wpr.error) : ""}</p>
+      <p class="basis">${wpOk ? `以「贏球機會」計算，已把局數、上下半局和比分算進去；${PL ? `陳晨威用他自己的資料，其他打者和跑者當作聯盟平均水準。` : "兩隊都當作聯盟平均水準。"}${STATIC ? "（離線版：在這台電腦上計算）" : ""}` : STATIC ? "離線版沒有載入勝率資料，上面改用「這半局平均得分」判斷，沒有考慮局數和比分。" : wpr && wpr.error ? esc(wpr.error) : ""}</p>
 
       <h2 class="sec">現在的局勢</h2>
       <div class="tiles">
         <div class="tile"><span class="k">贏球機會 ${qTip("照聯盟平均水準的兩隊，從現在打下去，我們贏球的機會。中職有和局，和局算半場勝；上面戰術卡的加減也用同一個基準。")}</span>
-          <span class="v num">${W ? pct(W.value, 0) : "—"}</span><span class="s">${W ? `贏 ${pct(W.win, 0)}・和 ${pct(W.tie, 1)}（算半場）・輸 ${pct(W.loss, 0)}` : STATIC ? "需要線上版" : "—"}</span></div>
+          ${PL && PL.W_player != null ? `<span class="v num">${pct(PL.W_player, 0)}</span><span class="s">陳晨威打擊；一般打者 ${pct(PL.W_league, 0)}（${pp(PL.dW)}）</span>`
+            : `<span class="v num">${W ? pct(W.value, 0) : "—"}</span><span class="s">${W ? `贏 ${pct(W.win, 0)}・和 ${pct(W.tie, 1)}（算半場）・輸 ${pct(W.loss, 0)}` : STATIC ? "需要線上版" : "—"}</span>`}</div>
         <div class="tile"><span class="k">這半局平均再得 ${qTip("歷史上從這個出局數、壘況到這半局結束，平均還能拿幾分（得分期望值，RE）。不是得分的機率。")}</span>
           <span class="v num">${f2(re.mean)}<small> 分</small></span><span class="s">歷史 ${int(re.n)} 次</span></div>
         <div class="tile"><span class="k">這半局至少得 1 分 ${qTip(`歷史上遇到這個局面，這半局最後有得分的比例：${int(base.p_score.k)} / ${int(base.p_score.n)}`)}</span>
@@ -292,6 +316,7 @@
       ${sc.filtered ? filteredBlock(sc.filtered) : ""}
 
       <h2 class="sec">想知道為什麼？</h2>
+      ${PL && prof ? more("player", `陳晨威的資料：特化模式用了哪些、怎麼用`, playerBlock(prof, PL)) : ""}
       ${wpOk ? more("wp", "盜壘和短打的勝率是怎麼算的", wpDetails(wpr)) : ""}
       ${more("tactics", "用「這半局平均得分」比較正常打擊、短打、盜壘", tacticsBlock(tc, sc))}
       ${more("re", "這半局平均得分的細節（各年度、標準誤）", reDetails(re, seasons))}
@@ -310,20 +335,60 @@
     try {
       _wpl = _wpl || window.WPLite.create(STATIC.wpModel);
       const b = (body.runner_on_first ? 1 : 0) + (body.runner_on_second ? 2 : 0) + (body.runner_on_third ? 4 : 0);
-      return _wpl.compare(body.inning, body.half === "top" ? 0 : 1, body.outs, b, body.score_diff, body.tiebreak);
+      return _wpl.compare(body.inning, body.half === "top" ? 0 : 1, body.outs, b, body.score_diff, body.tiebreak, body.player, body.role, body.pitcher_hand);
     } catch (e) { return { error: e.message }; }
+  }
+
+  let CTX = { pl: null, prof: null };
+  function playerBanner(pl, prof, re) {
+    if (pl.role === "batter") {
+      return `<div class="callout player"><b>特化模式：陳晨威在打擊區（${esc(pl.hand_label)}）</b><br>
+        換他打，贏球機會 <span class="num">${pct(pl.W_player, 1)}</span>，一般打者 ${pct(pl.W_league, 1)}（${pp(pl.dW)}）；
+        這半局平均再得 <span class="num">${f2(pl.RE_player)}</span> 分，一般打者 ${f2(re.mean)} 分。
+        ${prof ? `<br><span class="small muted">他的長處是不容易三振（${pct(prof.batting.table[0].player, 0)}，聯盟 ${pct(prof.batting.table[0].league, 0)}）、三壘安打多、很少被雙殺；全壘打率和聯盟差不多。</span>` : ""}</div>`;
+    }
+    const st = prof ? prof.steal : null;
+    return `<div class="callout player"><b>特化模式：陳晨威在壘上跑壘</b><br>
+      下面的盜壘卡用他自己的成功率${st ? `（2023–2026 共 ${int(st.n)} 次、成功 ${pct(st.player_raw, 0)}，拉回後 ${pct(st.player, 0)}；聯盟 ${pct(st.league, 0)}）` : ""}，打者仍當作一般打者。
+      ${basesCode() ? "" : "<br>現在壘上沒有跑者，請先點壘包放跑者。"}</div>`;
+  }
+  function playerBlock(p, pl) {
+    const t = p.batting.table;
+    const hk = pl.role === "batter" ? pl.hand : "any";
+    const mixSel = p.batting.mix[hk] || p.batting.mix.any;
+    const rows = t.map((r, i) => `<tr><td>${esc(r.label)}</td><td class="n">${pct(mixSel[i], 1)}</td><td class="n">${pct(r.league, 1)}</td><td class="n">${pp(mixSel[i] - r.league)}</td></tr>`).join("");
+    const hand = p.batting.by_hand;
+    const bt = p.backtest;
+    const facts = `<div class="facts">
+        <div class="fact"><span class="v num">${pct(p.steal.player_raw, 0)} → ${pct(p.steal.player, 0)}</span><span class="k">盜壘成功（${p.steal.k}/${p.steal.n}，拉回後；聯盟 ${pct(p.steal.league, 0)}）</span></div>
+        <div class="fact"><span class="v num">${pct(p.bunt.player_raw, 0)} → ${pct(p.bunt.player, 0)}</span><span class="k">短打犧牲或更好（${p.bunt.k}/${p.bunt.n}；聯盟 ${pct(p.bunt.league, 0)}）</span></div>
+        <div class="fact"><span class="v num">${pct(p.double_play.player_raw, 0)} → ${pct(p.double_play.player, 0)}</span><span class="k">滾地球變雙殺（${p.double_play.k}/${p.double_play.n}，拉回後；聯盟 ${pct(p.double_play.league, 0)}）</span></div>
+        <div class="fact"><span class="v num">${f3(hand.R.AVG)}/${f3(hand.R.OBP)}/${f3(hand.R.SLG)}</span><span class="k">對右投（${int(hand.R.n_pa)} 打席，計算用）</span></div>
+        <div class="fact"><span class="v num">${f3(hand.L.AVG)}/${f3(hand.L.OBP)}/${f3(hand.L.SLG)}</span><span class="k">對左投（${int(hand.L.n_pa)} 打席，計算用）</span></div>
+      </div>
+      <p class="small muted">箭頭左邊是他的原始比例，右邊是往聯盟平均拉回後、計算用的數字。觸擊動作的打席共 ${p.bunt.bunt_pa_all} 次，其中 ${p.bunt.bunt_hits} 次是安打。${esc(p.steal.detail)}。</p>`;
+    return `<p class="lede">特化模式只換掉一件事：${pl.role === "batter" ? "<b>這個打席的打者</b>改成陳晨威（用他的打擊結果分布、雙殺比例、短打成功率）" : "<b>盜壘的跑者</b>改成陳晨威（用他的盜壘成功率）"}。其他打者、跑者、投手、守備仍當作聯盟平均。</p>
+      ${pl.role === "runner" ? facts : ""}
+      <div class="panel table-wrap"><h3>各年度（打擊率／上壘率／長打率）</h3><table><thead><tr><th>年度</th><th class="r">打席</th><th class="r">打擊率</th><th class="r">上壘率</th><th class="r">長打率</th><th class="r">全壘打</th><th>來源</th></tr></thead>
+        <tbody>${p.seasons.map((x) => `<tr><td>${x.season}</td><td class="n">${int(x.PA)}</td><td class="n">${f3(x.AVG)}</td><td class="n">${f3(x.OBP)}</td><td class="n">${f3(x.SLG)}</td><td class="n">${x.HR}</td><td class="small">${esc(x.source)}</td></tr>`).join("")}</tbody></table></div>
+      <div class="panel table-wrap"><h3>一個打席打出什麼（不含觸擊打席）</h3><table><thead><tr><th>結果</th><th class="r">陳晨威${hk === "any" ? "" : (hk === "R" ? "對右投" : "對左投")}（計算用）</th><th class="r">聯盟平均</th><th class="r">差距</th></tr></thead><tbody>${rows}</tbody></table>
+        <p class="small muted">2023–2026 四季共 ${int(p.batting.n_pa)} 個打席（逐打席資料），再加 ${p.batting.shrink_m} 個「聯盟平均打席」拉回，避免把運氣當成能力。</p></div>
+      ${pl.role === "batter" ? facts : ""}
+      <div class="callout neutral small"><b>模型準不準？</b>在他 2023–2026 實際遇到的 ${int(bt.n)} 個局面，模型預測他每個打席比聯盟平均多貢獻 <b>${f3(bt.predicted_per_pa)}</b> 分，實際是 <b>${f3(bt.actual_per_pa)}</b> 分（合計 ${bt.predicted_total} vs ${bt.actual_total} 分）。${esc(bt.note)}</div>
+      <p class="small"><b>沒有拿來計算的：</b></p><ul class="reading">${p.not_used.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+      <p class="small muted">2026 分項（Rebas 球員頁，只列參考）：得點圈 OPS ${f3(p.reference_only.risp_OPS)}、兩出局 ${f3(p.reference_only.by_outs_OPS["2"])}、同場第 3 次對決 ${f3(p.reference_only.times_faced_OPS["3+"])}。${esc(p.source_note)} 2026 逐打席算出的 ${int(p.check_2026.PA)} 個打席、${f3(p.check_2026.AVG)}/${f3(p.check_2026.OBP)}/${f3(p.check_2026.SLG)} 與 Rebas 球員頁一致。</p>`;
   }
 
   function guideBox() {
     if (store.get("tdc-guide-seen")) return "";
-    return `<div class="guide" id="guide"><div><b>三個步驟查一個局面</b>
-      <ol><li>在「現在的比賽情況」設定第幾局、上半或下半、比分</li><li>點壘包放跑者，點燈號設定出局數</li><li>下面直接看盜壘、短打划不划算；想看數字再點開「想知道為什麼」</li></ol></div>
+    return `<div class="guide" id="guide"><div><b>這個計算機專門回答兩個問題：現在該不該短打？該不該盜壘？</b>
+      <ol><li>在「現在的比賽情況」設定第幾局、上半或下半、比分</li><li>點壘包放跑者，點燈號設定出局數</li><li>下面直接看盜壘、短打要多少成功率才划算；想看數字再點開「想知道為什麼」</li></ol></div>
       <button type="button" id="guide-x">知道了</button></div>`;
   }
 
   function reDetails(re, seasons) {
     return `<div class="facts" style="margin-top:4px">
-      <div class="fact"><span class="v num">${f3(re.mean)}</span><span class="k">三季平均（分）</span></div>
+      <div class="fact"><span class="v num">${f3(re.mean)}</span><span class="k">四季平均（分）</span></div>
       <div class="fact"><span class="v num">${int(re.n)}</span><span class="k">歷史樣本</span></div>
       <div class="fact"><span class="v num">${f3(re.se)}</span><span class="k">標準誤 ${qTip("平均值大概會差多少。數字越小，平均越可靠。")}</span></div>
       ${seasons.map(([y, v]) => `<div class="fact"><span class="v num">${f3(v.mean)}</span><span class="k">${y} 年（${int(v.n)} 次）</span></div>`).join("")}</div>
@@ -338,19 +403,42 @@
   function stealDecision(w, tc) {
     const t = tc.options.find((x) => x.key === "steal");
     const wo = w ? w.options.find((x) => x.key === "steal") : null;
-    if (!t || !t.available) return decisionCard("steal", "off", "盜壘", "沒有可以盜的壘", BASES[basesCode()] === "滿壘" ? "壘上都有人。" : "壘上沒有跑者。");
+    const pl = CTX.pl;
+    if (!t || !t.available) return decisionCard("steal", "off", pl && pl.role === "runner" ? "盜壘（陳晨威跑）" : "盜壘", "沒有可以盜的壘",
+      pl && pl.role === "runner" ? "壘上沒有跑者。先在左邊點壘包，放陳晨威上壘。" : "壘上沒有跑者。");
     const ps = wo ? wo.model.p_star_wp : t.model.p_star;
     const lg = t.model.p_used;
     const s = t.history.success;
-    const name = t.name;
+    const plRun = pl && pl.role === "runner" && wo && wo.model.p_used_league != null;
+    const plBat = pl && pl.role === "batter" && wo && wo.model.p_star_wp_league != null;
+    const name = t.name + (plRun ? "（陳晨威跑）" : plBat ? "（陳晨威打擊中）" : "");
+    const meLine = plRun ? `陳晨威在這個局面的成功率約 ${pct(wo.model.p_used, 0)}（一般跑者 ${pct(wo.model.p_used_league, 0)}）。` : "";
+    const lgS = plBat ? wo.model.p_star_wp_league : null;
+    const lgTxt = lgS == null ? "" : lgS >= 1 ? "也不划算" : lgS <= 0 ? "都划算" : pct(lgS, 0);
+    const same = lgS != null && ps != null && Math.round(lgS * 100) === Math.round(ps * 100);
+    const batLine = plBat ? (same ? `跑的是一般跑者；陳晨威在打擊會讓被抓的代價變大一點，但這個局面門檻和一般打者在打擊時差不多（${lgTxt}）。`
+      : `跑的是一般跑者；陳晨威在打擊，被抓的代價比較大，一般打者在打擊時門檻是 ${lgTxt}。`) : "";
     if (ps == null) return decisionCard("steal", "off", name, "算不出門檻", "成功和失敗後的局面價值相同。");
-    if (ps >= 1) return decisionCard("steal", "no", name, "不建議跑", "這個比分下，就算一定成功，贏球機會也不會變高；被抓的代價比較大。", "不划算");
-    if (ps <= 0) return decisionCard("steal", "yes", name, "放心跑", "就算被抓，贏球機會也不會變低。", "划算");
-    const gap = lg == null ? 0 : lg - ps;
-    const tone = gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
-    const chip = gap > 0.03 ? "一般跑者就划算" : gap < -0.03 ? "要比一般跑者更會跑" : "跟一般跑者差不多，看人";
-    const seen = s && s.n >= 30 ? `歷史上這個局面跑了 ${int(s.n)} 次，成功 ${pct(s.pct, 0)}。` : `這個局面樣本少，參考全聯盟同類盜壘 ${pct(lg, 0)}。`;
-    const reLine = wo && t.model.p_star != null ? `只看這半局平均得分的話，門檻是 ${pct(t.model.p_star, 0)}。` : "";
+    if (plRun && ps > 0 && ps < 1) {
+      const me = wo.model.p_used, st = CTX.prof ? CTX.prof.steal : null;
+      const gap2 = me - ps;
+      const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
+      const chip2 = gap2 > 0.03 ? "陳晨威跑就划算" : gap2 < -0.03 ? "陳晨威也不夠穩" : "差不多，看捕手和投手";
+      const why = st ? `陳晨威 2023–2026 盜壘 ${int(st.n)} 次、成功 ${int(st.k)} 次（${pct(st.player_raw, 0)}），往聯盟平均拉回後 ${pct(st.player, 0)}；換算到這個局面約 <b>${pct(me, 0)}</b>，一般跑者 ${pct(wo.model.p_used_league, 0)}。` : "";
+      return decisionCard("steal", tone2, name, `成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(me, 0)}</span>`, why, chip2);
+    }
+    if (ps >= 1) return decisionCard("steal", "no", name, "不建議跑", `這個比分下，就算一定成功，贏球機會也不會變高；被抓的代價比較大。${plRun ? meLine + "跑再快也不划算。" : batLine}`, "不划算");
+    if (ps <= 0) return decisionCard("steal", "yes", name, "放心跑", `就算被抓，贏球機會也不會變低。${meLine}${batLine}`, "划算");
+    const L = t.history.league_same_target;
+    const fewLeague = !(s && s.n >= 30) && (!L || L.n < 30);
+    const gap = lg == null || fewLeague ? 0 : lg - ps;
+    const tone = fewLeague ? "mid" : gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
+    const chip = fewLeague ? "歷史太少人跑，看跑者和捕手" : gap > 0.03 ? "一般跑者就划算" : gap < -0.03 ? "要比一般跑者更會跑" : "跟一般跑者差不多，看人";
+    const seen = s && s.n >= 30 ? `歷史上這個局面跑了 ${int(s.n)} 次，成功 ${pct(s.pct, 0)}。`
+      : fewLeague ? `四季全聯盟只有 ${int(L ? L.n : 0)} 次${t.model.success_state.includes("得 1 分") ? "盜本壘" : "同類盜壘"}（成功 ${int(L ? L.k : 0)} 次），樣本太少，沒辦法拿來判斷一般跑者的成功率。`
+      : `這個局面樣本少，參考全聯盟同類盜壘 ${pct(lg, 0)}。`;
+    const reLine = plBat ? batLine
+      : wo && t.model.p_star != null ? `只看這半局平均得分的話，門檻是 ${pct(t.model.p_star, 0)}。` : "";
     return decisionCard("steal", tone, name, `跑者成功率要超過 <span class="num">${pct(ps, 0)}</span> 才值得跑`, `${seen}${reLine}`, chip);
   }
   function idealText(m) {
@@ -362,24 +450,42 @@
     const t = tc.options.find((x) => x.key === "bunt");
     const wo = w ? w.options.find((x) => x.key === "bunt") : null;
     if (!t || !t.available) {
-      return decisionCard("bunt", "off", "短打（犧牲觸擊）", "這個局面通常不短打", S.outs === 2 ? "兩出局後打者出局就換邊，犧牲觸擊沒有意義。" : "壘上沒有跑者可以推進。");
+      return decisionCard("bunt", "off", CTX.pl && CTX.pl.role === "batter" ? "短打（陳晨威）" : "短打（犧牲觸擊）", "這個局面通常不短打", S.outs === 2 ? "兩出局後打者出局就換邊，犧牲觸擊沒有意義。" : "壘上沒有跑者可以推進。");
     }
-    const sac = t.history.sacrifice;
-    const risk = sac && sac.n ? `但短打不一定成功：歷史上這個局面有短打動作 ${int(sac.n)} 次，記為犧牲觸擊的 ${int(sac.k)} 次（${pct(sac.pct, 0)}）。` : "";
-    let d, unit, line;
-    if (wo && wo.model && wo.model.ideal_delta != null) {
-      d = wo.model.ideal_delta; unit = "wp";
-      const m = wo.model, W0 = w.baseline.W;
-      line = `如果犧牲觸擊成功（${idealText(m)}），贏球機會 <span class="num">${pct(W0, 0)} → ${pct(m.ideal_value, 0)}</span>（${pp(d)}）。`;
-    } else {
-      d = t.model.ideal_vs_state; unit = "re";
-      line = `如果犧牲觸擊成功（變成 ${esc(t.model.ideal_sacrifice_state)}），這半局平均得分 ${sgn(d)} 分。`;
+    const useWp = wo && wo.model && wo.model.ideal_delta != null;
+    const m = useWp ? wo.model : t.model;
+    const ps = useWp ? m.p_star_wp : m.p_star;
+    const sr = m.success_rate || {};
+    const enough = (sr.n || 0) >= 30;
+    const fmt = (x) => (useWp ? pct(x, 0) : `${f2(x)} 分`);
+    const W0 = useWp ? w.baseline.W : tc.baseline.RE;
+    const sVal = useWp ? m.ideal_value : m.ideal_sacrifice_value;
+    const fVal = m.fail_value;
+    const unit = useWp ? "贏球機會" : "這半局平均得分";
+    const okText = useWp ? idealText(m) : `變成 ${esc(m.ideal_sacrifice_state)}`;
+    const plB = useWp && CTX.pl && CTX.pl.role === "batter" && m.W_swing != null;
+    const plR = useWp && CTX.pl && CTX.pl.role === "runner";
+    const name = t.name + (plB ? "（陳晨威）" : "");
+    const lgTh = plB ? (m.p_star_wp_league == null || m.p_star_wp_league >= 1 ? "一般打者也不划算" : m.p_star_wp_league <= 0 ? "一般打者失敗也不吃虧" : `一般打者的門檻是 ${pct(m.p_star_wp_league, 0)}`) : "";
+    const meB = plB && m.player_success != null ? `陳晨威自己的短打成功率約 ${pct(m.player_success, 0)}；${lgTh}。` : "";
+    const runNote = plR ? "陳晨威在壘上，這張卡的打者當作一般打者。" : "";
+    const both = `${plB ? `不短打、讓陳晨威打：${unit} <span class="num">${fmt(W0)}</span>（一般打者 ${fmt(CTX.pl.W_league)}）。` : ""}成功（${okText}）：${unit} <span class="num">${fmt(W0)} → ${fmt(sVal)}</span>；失敗（打者出局、跑者沒推進）：<span class="num">→ ${fmt(fVal)}</span>。`;
+    const hist = enough ? `歷史上${BASES[basesCode()]}時短打 ${int(sr.n)} 次：做成犧牲 ${pct(sr.pct_ideal, 0)}，另有 ${pct(sr.pct_better, 0)} 是安打、失誤或保送（比犧牲更好），合計 ${pct(sr.pct, 0)}。`
+      : `歷史上${BASES[basesCode()]}時只有 ${int(sr.n || 0)} 次短打，樣本太少，沒辦法估一般成功率。`;
+    if (ps == null || ps >= 1) return decisionCard("bunt", "no", name, plB ? "不建議短打，讓陳晨威打" : "不建議短打", `就算一定成功，${unit}也不會比${plB ? "讓陳晨威打" : "正常打擊"}高。${both}${meB}${runNote}`, "成功了也不划算");
+    if (plB && ps > 0 && m.player_success != null) {
+      const bt = CTX.prof ? CTX.prof.bunt : null;
+      const gap2 = m.player_success - ps;
+      const tone2 = gap2 > 0.03 ? "yes" : gap2 < -0.03 ? "no" : "mid";
+      const chip2 = gap2 > 0.03 ? "陳晨威短打划算" : gap2 < -0.03 ? "讓陳晨威打比較好" : "差不多，看守備站位";
+      const hist2 = bt ? `陳晨威 2023–2026 壘上有人時短打 ${int(bt.n)} 次，做成犧牲或更好 ${pct(bt.player_raw, 0)}（聯盟 ${pct(bt.league, 0)}）；往聯盟平均拉回、換算到這個壘況約 <b>${pct(m.player_success, 0)}</b>。一般打者的門檻是 ${pct(m.p_star_wp_league, 0)}。` : "";
+      return decisionCard("bunt", tone2, name, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span>；陳晨威約 <span class="num">${pct(m.player_success, 0)}</span>`, both + hist2, chip2);
     }
-    const th = unit === "wp" ? 0.01 : 0.03;
-    const tone = d > th ? "yes" : d < -th ? "no" : "mid";
-    const answer = d > th ? "可以考慮短打" : d < -th ? "不建議短打" : "短打影響不大";
-    const chip = d > th ? "成功的話有幫助" : d < -th ? "成功了也吃虧" : "差不多";
-    return decisionCard("bunt", tone, "短打（犧牲觸擊）", answer, line + risk, chip);
+    if (ps <= 0) return decisionCard("bunt", "yes", name, "可以短打", `就算失敗，${unit}也不會變低。${both}${meB}${runNote}`, "划算");
+    const gap = enough ? sr.pct - ps : 0;
+    const tone = !enough ? "mid" : gap > 0.03 ? "yes" : gap < -0.03 ? "no" : "mid";
+    const chip = !enough ? "歷史樣本太少，看打者" : gap > 0.03 ? "一般短打就划算" : gap < -0.03 ? "要比一般短打更穩" : "跟一般短打差不多，看打者";
+    return decisionCard("bunt", tone, name, `短打成功率要超過 <span class="num">${pct(ps, 0)}</span> 才值得`, both + hist + runNote, chip);
   }
 
   // ----- win probability (query view) -----
@@ -406,10 +512,10 @@
     return `<div class="tcard"><h3>${esc(o.name)}</h3>
       <p class="layer">損益兩平成功率</p>
       <dl><dt>以勝率計</dt><dd style="color:var(--orange)">${pwText}</dd><dt>以得分期望計</dt><dd>${pct(m.p_star_re, 0)}</dd>
-      <dt>歷史成功率</dt><dd data-tip="${esc(m.p_source)}${s && s.n ? `<br>本局面 ${kn(s)}` : ""}">${pct(m.p_used, 0)}</dd></dl>
+      <dt>${m.p_used_league != null ? "陳晨威估計" : "歷史成功率"}</dt><dd data-tip="${esc(m.p_source)}${s && s.n ? `<br>本局面 ${kn(s)}` : ""}">${pct(m.p_used, 0)}</dd></dl>
       ${pw != null && pw > 0 && pw < 1 ? wpGauge(s, pw, m.p_star_re) : ""}
       <p class="layer">勝率（攻擊方）</p>
-      <dl><dt>不跑</dt><dd>${pct(W0, 1)}</dd><dt>成功後</dt><dd data-tip="${esc(m.success_state)}">${pct(m.W_success, 1)}</dd>
+      <dl><dt>不跑${m.p_star_wp_league != null ? "（陳晨威打）" : ""}</dt><dd>${pct(W0, 1)}</dd><dt>成功後</dt><dd data-tip="${esc(m.success_state)}">${pct(m.W_success, 1)}</dd>
       <dt>失敗後</dt><dd data-tip="${esc(m.fail_state)}">${pct(m.W_fail, 1)}</dd>
       <dt>以歷史成功率嘗試</dt><dd>${ev == null ? "—" : pct(ev, 1)}${ev == null ? "" : `<br><span class="small" style="font-weight:400">${pp(ev - W0)}</span>`}</dd></dl></div>`;
   }
@@ -421,13 +527,19 @@
       return `<div class="tcard off"><h3>短打（犧牲觸擊）</h3><p class="small">兩出局或無人在壘時，通常不是犧牲觸擊的情境。</p>
         <p class="layer">歷史：打完後的平均勝率</p><dl>${histRow("正常打擊", nh)}</dl></div>`;
     }
-    const m = o.model;
-    return `<div class="tcard"><h3>短打（犧牲觸擊）</h3>
-      <p class="layer">理想犧牲（打者出局、跑者各進一壘）</p>
+    const m = o.model, sr = m.success_rate || {};
+    const psTxt = m.p_star_wp == null || m.p_star_wp >= 1 ? "一定成功也不划算" : m.p_star_wp <= 0 ? "失敗也不吃虧" : pct(m.p_star_wp, 0);
+    return `<div class="tcard"><h3>${esc(o.name)}</h3>
+      <p class="layer">損益兩平成功率</p>
+      <dl><dt>以勝率計</dt><dd style="color:var(--orange)">${psTxt}</dd>
+      <dt>歷史：犧牲或更好<br><span class="small">n = ${int(sr.n || 0)}${(sr.n || 0) < 30 ? "・樣本太少" : `・犧牲 ${pct(sr.pct_ideal, 0)}＋更好 ${pct(sr.pct_better, 0)}`}</span></dt><dd>${sr.n ? pct(sr.pct, 0) : "—"}</dd></dl>
+      <p class="layer">成功（打者出局、跑者各進一壘）</p>
       <dl><dt>之後局面</dt><dd style="font-family:var(--text);font-size:13px;font-weight:400">${idealText(m)}</dd>
       <dt>贏球機會</dt><dd>${pct(W0, 1)} → ${pct(m.ideal_value, 1)}</dd>
-      <dt>勝率變化</dt><dd style="color:${m.ideal_delta > 0 ? "var(--orange)" : "var(--slate)"}">${pp(m.ideal_delta)}</dd>
       <dt>得分期望變化</dt><dd>${sgn(m.re_ideal_delta)} 分</dd></dl>
+      <p class="layer">失敗（打者出局、跑者沒推進）</p>
+      <dl><dt>之後局面</dt><dd style="font-family:var(--text);font-size:13px;font-weight:400">${esc(m.fail_state)}</dd>
+      <dt>贏球機會</dt><dd>${pct(W0, 1)} → ${pct(m.fail_value, 1)}</dd></dl>
       <p class="layer">歷史：打完後的平均勝率（含選擇偏誤）</p>
       <dl>${histRow("有觸擊代碼", o.history)}${histRow("正常打擊", nh)}</dl></div>`;
   }
@@ -675,12 +787,13 @@
       <h1>24 種局面，這半局平均還能得幾分</h1>
       <p class="lede">出局數 × 壘況，共 24 格。每格是「從這個局面到半局結束，平均還能得幾分」（得分期望值），下方小字是歷史次數。點任一格可以直接看這個局面該怎麼打。</p>
       <p class="keypoint">無人出局、滿壘平均還能得 ${f2(pick(cells["0-7"]).RE)} 分；兩出局後，就算滿壘也只剩 ${f2(pick(cells["2-7"]).RE)} 分。</p>
-      <div class="seg" role="group" aria-label="賽季">${[["all", "三季合併"], ["2023", "2023"], ["2024", "2024"], ["2025", "2025"]].map(([k, l]) =>
+      <div class="seg" role="group" aria-label="賽季">${[["all", "四季合併"], ["2023", "2023"], ["2024", "2024"], ["2025", "2025"], ["2026", "2026"]].map(([k, l]) =>
         `<button type="button" data-season="${k}" aria-pressed="${S.reSeason === k}">${l}</button>`).join("")}</div>
       <div class="panel" style="margin-top:14px"><div class="heat">${grid}</div>
         <div class="bins"><span><i style="background:var(--bin-1)"></i>&lt;0.3</span><span><i style="background:var(--bin-2)"></i>0.3–0.6</span><span><i style="background:var(--bin-3)"></i>0.6–1.0</span><span><i style="background:var(--bin-4)"></i>1.0–1.5</span><span><i style="background:var(--bin-5)"></i>≥1.5 分</span><span>橘框＝目前局面</span></div>
       </div>
-      <div class="callout neutral">樣本最少的一格是 0 出局、三壘有人（n = 187）。各季分開看時樣本會縮小約三分之一，年度間的差異要和標準誤一起看。</div>
+      ${(() => { const all = Object.values(cells).map((c) => c.all || c).filter((c) => c && c.n != null); const mn = all.reduce((x, y) => (y.n < x.n ? y : x), all[0]);
+        return `<div class="callout neutral">樣本最少的一格是${stateTitle(mn.outs, mn.bases)}（n = ${int(mn.n)}）。各季分開看時樣本只有合併的四分之一左右，年度間的差異要和標準誤一起看。</div>`; })()}
       ${footer()}`;
     main.querySelectorAll(".seg button").forEach((btn) => btn.addEventListener("click", () => { S.reSeason = btn.dataset.season; renderRE(); }));
     main.querySelectorAll(".cell").forEach((btn) => btn.addEventListener("click", () => {
@@ -724,7 +837,7 @@
       <h1>盜壘：成功率要多高才划算</h1>
       ${(() => { const r1 = s.classic.find((r) => r.steal === "盜二壘" && r.outs === 1), r2 = s.classic.find((r) => r.steal === "盜二壘" && r.outs === 2);
         return r1 && r2 ? `<p class="keypoint">1 出局時盜二壘成功 ${pct(r1.rate, 0)}，低於門檻 ${pct(r1.p_star, 0)}，是最不划算的時機；2 出局時成功 ${pct(r2.rate, 0)}，高於門檻 ${pct(r2.p_star, 0)}。這裡只看平均得分，晚局比分接近時的門檻請看「勝率表」。</p>` : ""; })()}
-      <p class="lede">三季整體盜壘成功率 ${pct(s.overall_rate)}（${int(c.SB)} ÷ (${int(c.SB)} + ${int(c.CS)} + ${int(c.CS_E)})），幾乎就落在無人出局盜二壘的損益兩平線上。拆開出局數看，結論並不一樣。</p>
+      <p class="lede">四季整體盜壘成功率 ${pct(s.overall_rate)}（${int(c.SB)} ÷ (${int(c.SB)} + ${int(c.CS)} + ${int(c.CS_E)})），幾乎就落在無人出局盜二壘的損益兩平線上。拆開出局數看，結論並不一樣。</p>
       <div class="legend"><span><i class="key-hist"></i>實際成功率（±95% 區間）</span><span><i style="width:3px;height:14px;background:var(--orange)"></i>損益兩平門檻</span></div>
       <div class="panel">${svg}</div>
       <p class="small muted">只列嘗試至少 5 次的情境。門檻用 24 格 RE 推算：p* =（不跑 − 失敗）÷（成功 − 失敗）。未計牽制、暴投與失敗後跑者留壘等分支；成功率只計 SB、CS、CS_E，牽制出局另列。</p>
@@ -978,7 +1091,7 @@
       <h1>資料從哪裡來、怎麼算</h1>
       <section class="block" style="margin-top:8px"><h2>名詞小抄</h2>
         <dl class="glossary">
-          <dt>得分期望值（RE）</dt><dd>從某個出局數、壘況到這半局結束，歷史上平均還能得幾分。例如 0.81 分，不是 81% 會得分。</dd>
+          <dt>得分期望值（RE）</dt><dd>從某個出局數、壘況到這半局結束，歷史上平均還能得幾分。例如 0.80 分，不是 80% 會得分。</dd>
           <dt>勝率（贏球機會）</dt><dd>從現在的局數、上下半局、比分、出局和壘況打下去，贏球的機會。假設兩隊都是聯盟平均水準。中職有和局，網站上的贏球機會都把和局算半場勝（也叫勝率當量），所以各處的數字可以直接加減比較。</dd>
           <dt>損益兩平（門檻）</dt><dd>盜壘這類有成功有失敗的選擇，成功率至少要多少，嘗試才不會比不做還差。</dd>
           <dt>犧牲觸擊／短打動作</dt><dd>犧牲觸擊是打者出局、換跑者前進。「有短打動作」是投球紀錄裡出現觸擊，包含失敗或改打的情況。</dd>
@@ -987,7 +1100,7 @@
           <dt>選擇偏誤</dt><dd>教練會挑情況下戰術，所以「有短打的打席得分比較少」不一定是短打造成的。</dd>
         </dl></section>
       <p class="lede">${esc(m.source)}，${esc(m.scope)}：${Object.entries(m.games_by_season).map(([y, n]) => `${y} 年 ${n} 場`).join("、")}，共 ${int(m.n_games)} 場（主隊勝 ${m.game_outcomes.home_win}、客隊勝 ${m.game_outcomes.away_win}、和局 ${m.game_outcomes.tie}）。</p>
-      <section class="block"><h2>從 1,020 場比賽，逐步對帳到 ${int(m.n_valid_observations)} 筆有效觀察</h2>
+      <section class="block"><h2>從 ${int(m.n_games)} 場比賽，逐步對帳到 ${int(m.n_valid_observations)} 筆有效觀察</h2>
         <div class="panel funnel">${funnel}</div>
         <p class="small muted">虛線框為排除量（按比例放大顯示）。只計入打滿三出局的半局；延長賽保留。</p></section>
 
@@ -1029,7 +1142,7 @@
 
   // ---------------- Shell ----------------
   function footer() {
-    return `<footer class="foot">資料：Rebas 野球革命 Open Data（ODC-By）｜中華職棒 2023–2025 例行賽 1,020 場。本站呈現歷史統計與簡化模型，供教練與球迷參考，不替教練做決定。</footer>`;
+    return `<footer class="foot">資料：Rebas 野球革命 Open Data（ODC-By）｜中華職棒 2023–2026 例行賽 1,380 場。本站呈現歷史統計與簡化模型，供教練與球迷參考，不替教練做決定。</footer>`;
   }
   function errorBox(e) {
     return `<div class="error"><b>讀不到分析資料。</b><br>${esc(e.message)}<br><span class="small">請在專案資料夾執行 <code>python -m uvicorn main:app --app-dir src</code> 後，用 http://127.0.0.1:8000 開啟本頁。</span></div>`;

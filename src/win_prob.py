@@ -2,7 +2,7 @@
 
 做法（得分分布＋動態規劃，與 RE 同一套 24 格局面）：
   1. 從逐打席觀察值估計每個 (攻擊方主客, 出局數, 壘況) 之後「這個半局還會得幾分」的分布 q(r)。
-     主客隊各自估計，再向三季合併分布收縮（樣本少的格子不會亂跳）。
+     主客隊各自估計，再向四季合併分布收縮（樣本少的格子不會亂跳）。
   2. 依中職例行賽規則，從任一局面往後逐半局推算：
      - 第 9 局起，上半結束主隊領先 → 主隊勝（下半不打）
      - 第 9 局起，下半主隊超前 → 再見勝；半局結束仍落後 → 客隊勝；同分 → 延長
@@ -45,7 +45,7 @@ class Rules:
 
 
 CURRENT_RULES = Rules()
-RULES_BY_SEASON = {2023: Rules(tiebreak_from=None), 2024: Rules(), 2025: Rules()}
+RULES_BY_SEASON = {2023: Rules(tiebreak_from=None), 2024: Rules(), 2025: Rules(), 2026: Rules()}
 
 
 def rules_for(season: int | None) -> Rules:

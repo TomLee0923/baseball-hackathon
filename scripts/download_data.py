@@ -1,4 +1,4 @@
-"""下載 Rebas 野球革命 Open Data 的中職 2023–2025 例行賽資料到 data/raw/。
+"""下載 Rebas 野球革命 Open Data 的中職 2023–2026 例行賽資料到 data/raw/。
 
 資料授權：ODC-By（https://github.com/rebas-tw/rebas.tw-open-data）
 用法：python scripts/download_data.py
@@ -20,6 +20,8 @@ FILES = [
     "v0.1.0-2024/CPBL-2024-OpenData.zip",
     "v0.1.0-2025/CPBL-2025-OpenData.zip",
 ]
+# 2026 例行賽（Rebas Open Data）：GitHub 發布頁尚未列出時，請把 CPBL-2026-OpenData.zip 解壓到 data/raw/CPBL-2026-OpenData/
+MANUAL = {"CPBL-2026-OpenData": "CPBL-2026-OpenData.zip"}
 
 
 def main() -> None:
@@ -39,8 +41,11 @@ def main() -> None:
                 if not str(dest).startswith(str(target.resolve())):
                     sys.exit(f"壓縮檔路徑異常：{member.filename}")
             zf.extractall(target)
+    for folder, name in MANUAL.items():
+        if not ((RAW / folder).exists() and any((RAW / folder).rglob("*.json"))):
+            print(f"缺少 {folder}：請把 {name} 解壓到 data/raw/{folder}/")
     n = sum(1 for p in RAW.rglob("*.json") if not p.name.endswith("OpenData.json"))
-    print(f"完成：data/raw 內共有 {n} 場比賽檔（預期 1,020）")
+    print(f"完成：data/raw 內共有 {n} 場比賽檔（預期 1,380）")
 
 
 if __name__ == "__main__":

@@ -41,6 +41,7 @@ def build() -> Path:
         "wpStealGrid": c.get("/api/wp-steal-grid").json(),
         "wpTableTop": c.get("/api/wp-table", params={"half": "top"}).json(),
         "wpTableBottom": c.get("/api/wp-table", params={"half": "bottom"}).json(),
+        "players": c.get("/api/players").json(),
         "wpModel": wp_tactics.static_bundle(),
         "scenario": {},
         "tactics": {},

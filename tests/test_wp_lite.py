@@ -28,9 +28,19 @@ def _cases(n=60, seed=7):
     return cases
 
 
+def _player_cases():
+    rng = random.Random(11)
+    out = []
+    for c in _cases(40, seed=13):
+        role = rng.choice(["batter", "runner"])
+        out.append((*c, "chen_chenwei", role, rng.choice(["any", "R", "L"]) if role == "batter" else "any"))
+    return out
+
+
 @pytest.mark.skipif(NODE is None, reason="需要 Node.js")
-def test_wp_lite_matches_python(tmp_path):
-    cases = _cases()
+@pytest.mark.parametrize("mode", ["general", "player"])
+def test_wp_lite_matches_python(tmp_path, mode):
+    cases = _cases() if mode == "general" else _player_cases()
     bundle = tmp_path / "bundle.json"
     bundle.write_text(json.dumps(wt.static_bundle(), ensure_ascii=False), encoding="utf-8")
     script = tmp_path / "run.js"
@@ -38,12 +48,12 @@ def test_wp_lite_matches_python(tmp_path):
         "const W = require(%s); const fs = require('fs');\n"
         "const m = W.create(JSON.parse(fs.readFileSync(%s, 'utf8')));\n"
         "const cases = %s;\n"
-        "console.log(JSON.stringify(cases.map(c => m.compare(c[0], c[1], c[2], c[3], c[4], c[5]))));\n"
+        "console.log(JSON.stringify(cases.map(c => m.compare(...c))));\n"
         % (json.dumps(str(ROOT / "frontend/assets/wp-lite.js")), json.dumps(str(bundle)), json.dumps(cases)),
         encoding="utf-8")
     js = json.loads(subprocess.run([NODE, str(script)], capture_output=True, text=True, check=True).stdout)
     for c, j in zip(cases, js):
-        py = wt.compare(c[0], c[1], c[2], c[3], c[4], c[5])
+        py = wt.compare(*c)
         assert j["baseline"]["W"] == pytest.approx(py["baseline"]["W"], abs=2e-4), c
         assert j["win_prob"]["batting"] == pytest.approx(py["win_prob"]["batting"], abs=2e-4), c
         jo = {o["key"]: o for o in j["options"]}
@@ -58,6 +68,9 @@ def test_wp_lite_matches_python(tmp_path):
                     assert q["model"][k] == pytest.approx(v, abs=3e-4), (c, o["key"], k)
                 else:
                     assert q["model"][k] == v, (c, o["key"], k)
+        if "player" in py:
+            for k, v in py["player"].items():
+                assert j["player"][k] == (pytest.approx(v, abs=3e-4) if isinstance(v, float) else v), (c, k)
         assert len(j["reading"]) == len(py["reading"]), c
         for a, b in zip(j["reading"], py["reading"]):
             if "%" not in b:

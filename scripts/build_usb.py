@@ -74,6 +74,7 @@ def build() -> Path:
         for d in ("src", "frontend"):
             shutil.copytree(ROOT / d, app / d, ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(ROOT / "data" / "processed", app / "data" / "processed")
+        shutil.copytree(ROOT / "data" / "players", app / "data" / "players")
         shutil.copy(ROOT / "usb" / "launcher.py", app / "launcher.py")
         shutil.copy(offline, app / "offline.html")
         shutil.copy(offline, top / offline.name)

@@ -116,16 +116,120 @@
           lines.push(`${o.name}：以勝率計，成功率至少要 ${pct0(pw)} 才划算${shift}${tail}。`);
         }
         if (o.key === "bunt" && m.ideal_delta != null) {
-          const d = m.ideal_delta, dr = m.re_ideal_delta;
-          lines.push(`短打：就算犧牲觸擊完全成功（${m.ideal_runs ? "三壘跑者回來得分，" : ""}→ ${m.ideal_state}），勝率變化 ${signedPct1(d)}；同一個結果在得分期望上是 ${signed3(dr)} 分。` +
-            (d > 0.002 ? "在這個比分下，理想的犧牲觸擊會提高勝率。" : ""));
+          const d = m.ideal_delta, dr = m.re_ideal_delta, ps = m.p_star_wp, sr = m.success_rate || {};
+          const head = `${o.name}：完全成功（${m.ideal_runs ? "三壘跑者回來得分，" : ""}→ ${m.ideal_state}）勝率變化 ${signedPct1(d)}，得分期望 ${signed3(dr)} 分。`;
+          let gate;
+          if (ps == null || ps >= 1) gate = "就算一定成功，勝率也不會比正常打擊高。";
+          else if (ps <= 0) gate = "就算失敗（打者出局、跑者沒推進）勝率也不會變低。";
+          else gate = `失敗（打者出局、跑者沒推進）的代價算進來，成功率至少要 ${pct0(ps)} 才划算` +
+            ((sr.n || 0) >= 30 ? `；歷史上這個壘況有短打動作的打席，做成犧牲 ${pct0(sr.pct_ideal)}、安打失誤保送等更好的結果 ${pct0(sr.pct_better)}，合計約 ${pct0(sr.pct)}（${sr.n} 次）。` : `；這個壘況歷史上只有 ${sr.n || 0} 次短打，樣本太少。`);
+          lines.push(head + gate);
         }
       });
       lines.push("勝率模型假設兩隊都是聯盟平均，不含投手、打者與跑者個別能力；歷史平均含教練選擇偏誤，不是因果效果。");
       return lines;
     }
 
-    function compare(inning, half, outs, bases, sd, tiebreak) {
+    // ---------- 特化模式（與 wp_tactics.batter_delta / apply_player 相同） ----------
+    const ROLE_LABEL = { batter: "在打擊區", runner: "在壘上（盜壘的跑者）" };
+    const HAND_LABEL = { any: "不指定投手", R: "對右投", L: "對左投" };
+    const clampP = (p) => Math.min(Math.max(p, 1e-6), 1 - 1e-6);
+    const oddsRatio = (p, ratio) => { const o = (clampP(p) / (1 - clampP(p))) * ratio; return o / (1 + o); };
+    const sgnFixed = (x, d) => `${x < 0 ? "-" : "+"}${Math.abs(x).toFixed(d)}`;
+    function batterDelta(inning, half, outs, bases, sd, tiebreak, mix, lmix, dpRatio) {
+      if (outs >= 3 || (half === BOTTOM && inning >= 9 && sd > 0)) return { dW: 0, dRE: 0 };
+      let dW = 0, dRE = 0;
+      B.cats.forEach((c, i) => {
+        const rows = B.cat_transitions[`${outs}-${bases}-${c}`];
+        const vals = rows.map(([no, nb, r, dp, n]) => [valueAfter(inning, half, no, nb, sd, r, tiebreak), (no >= 3 ? 0 : B.states[`${no}-${nb}`].RE_exact) + r, dp, n]);
+        const sum = (pick, j) => vals.reduce((a, x) => (pick(x) ? a + x[j] * x[3] : a), 0);
+        const cnt = (pick) => vals.reduce((a, x) => (pick(x) ? a + x[3] : a), 0);
+        const all = () => true, isDp = (x) => !!x[2], notDp = (x) => !x[2];
+        const nAll = cnt(all), wl = sum(all, 0) / nAll, rl = sum(all, 1) / nAll;
+        let wpl = wl, rpl = rl;
+        const nDp = cnt(isDp);
+        if (c === "GB" && nDp > 0 && nDp < nAll) {
+          const sL = nDp / nAll, sP = Math.min(0.999, sL * dpRatio);
+          wpl = sP * (sum(isDp, 0) / cnt(isDp)) + (1 - sP) * (sum(notDp, 0) / cnt(notDp));
+          rpl = sP * (sum(isDp, 1) / cnt(isDp)) + (1 - sP) * (sum(notDp, 1) / cnt(notDp));
+        }
+        dW += mix[i] * wpl - lmix[i] * wl;
+        dRE += mix[i] * rpl - lmix[i] * rl;
+      });
+      return { dW, dRE };
+    }
+    function applyPlayer(res, inning, half, outs, bases, sd, tiebreak, pid, role, hand) {
+      const P = B.players[pid];
+      if (!P) throw new Error(`沒有這位選手：${pid}`);
+      const nm = P.name, mix = P.mix[hand], lmix = P.league_mix;
+      const opts = Object.fromEntries(res.options.map((o) => [o.key, o]));
+      const W0 = res.baseline.W;
+      const info = { id: pid, name: nm, role, role_label: ROLE_LABEL[role], hand, hand_label: HAND_LABEL[hand], W_league: W0 };
+      const lines = [];
+      if (role === "batter") {
+        const d = batterDelta(inning, half, outs, bases, sd, tiebreak, mix, lmix, P.dp_ratio);
+        const Wb = W0 + d.dW;
+        Object.assign(info, { W_player: r4(Wb), dW: r4(d.dW), dRE: r4(d.dRE), RE_player: r4(res.baseline.RE + d.dRE) });
+        res.baseline.W_league = W0;
+        res.baseline.W = r4(Wb);
+        lines.push(`換${nm}上來打（${HAND_LABEL[hand]}），和聯盟平均打者相比，贏球機會 ${sgnFixed(d.dW * 100, 1)} 個百分點，這半局得分期望 ${sgnFixed(d.dRE, 3)} 分。`);
+        const b = opts.bunt;
+        if (b.available && b.model) {
+          const m = b.model, sr = m.success_rate;
+          const ps = m.ideal_value === m.fail_value ? null : (Wb - m.fail_value) / (m.ideal_value - m.fail_value);
+          const pMe = sr && sr.pct ? oddsRatio(sr.pct, P.bunt_or) : null;
+          Object.assign(m, { p_star_wp_league: m.p_star_wp, p_star_wp: ps == null ? null : r4(ps), ideal_delta: r4(m.ideal_value - Wb),
+            W_swing: r4(Wb), player_success: pMe == null ? null : r4(pMe) });
+          if (ps != null && ps > 0 && ps < 1) {
+            const tail = pMe != null ? `；他自己的短打成功率估計約 ${pct0(pMe)}` : "";
+            lines.push(`${b.name}：不短打、讓${nm}打的贏球機會是 ${pct1(Wb)}，短打成功率要超過 ${pct0(ps)} 才划算（一般打者 ${pct0(m.p_star_wp_league)}）${tail}。`);
+          } else if (ps != null && ps >= 1) {
+            lines.push(`${b.name}：讓${nm}打的贏球機會（${pct1(Wb)}）比短打完全成功還高，不建議短打。`);
+          }
+        }
+        const s = opts.steal;
+        if (s.available) {
+          const m = s.model, st = B.states[`${outs}-${bases}`].steal;
+          const ds = batterDelta(inning, half, outs, st.success_bases, sd + st.runs, tiebreak, mix, lmix, P.dp_ratio).dW;
+          const df = batterDelta(inning, half, outs + 1, st.fail_bases, sd, tiebreak, mix, lmix, P.dp_ratio).dW;
+          const Ws = m.W_success + ds, Wf = m.W_fail + df;
+          const pStar = Ws !== Wf ? (Wb - Wf) / (Ws - Wf) : null;
+          Object.assign(m, { p_star_wp_league: m.p_star_wp, W_success: r4(Ws), W_fail: r4(Wf), p_star_wp: pStar == null ? null : r4(pStar),
+            expected_value: m.p_used == null ? null : r4(m.p_used * Ws + (1 - m.p_used) * Wf) });
+          if (pStar != null && pStar > 0 && pStar < 1) {
+            lines.push(`${s.name}（${nm}打擊中）：門檻 ${pct0(pStar)}（一般打者在打擊時 ${pct0(m.p_star_wp_league)}）。打者越強，被抓的代價越大、門檻越高。`);
+          }
+        }
+      } else {
+        const s = opts.steal;
+        if (!s.available) lines.push(`壘上沒有跑者，${nm}當跑者的情況不適用。`);
+        else {
+          const m = s.model, pLg = m.p_used;
+          if (pLg != null) {
+            const pMe = oddsRatio(pLg, P.steal_or);
+            Object.assign(m, { p_used_league: pLg, p_used: r4(pMe),
+              p_source: `${nm}個人盜壘成功率（收縮後 ${pct0(P.steal_player)}，聯盟 ${pct0(P.steal_league)}）換算到這個局面`,
+              expected_value: r4(pMe * m.W_success + (1 - pMe) * m.W_fail) });
+            const ps = m.p_star_wp;
+            if (ps != null && ps > 0 && ps < 1) {
+              lines.push(`${s.name}：門檻 ${pct0(ps)}；${nm}在這個局面的成功率估計約 ${pct0(pMe)}（一般跑者 ${pct0(pLg)}），${pMe > ps ? "高於" : "低於"}門檻。`);
+            }
+          }
+        }
+      }
+      info.reading = lines;
+      res.player = info;
+      res.reading = [...lines, ...res.reading.filter((x) => !x.startsWith("勝率模型假設")),
+        `特化模式：只有${nm}${role === "batter" ? "這個打席" : "的盜壘成功率"}換成他的個人資料，其他打者、跑者、投手仍當作聯盟平均；個人資料已往聯盟平均拉回，避免把運氣當能力。歷史平均含教練選擇偏誤，不是因果效果。`];
+      return res;
+    }
+
+    function compare(inning, half, outs, bases, sd, tiebreak, player, role, hand) {
+      const res = compareGeneral(inning, half, outs, bases, sd, tiebreak);
+      return player ? applyPlayer(res, inning, half, outs, bases, sd, tiebreak, player, role || "batter", hand || "any") : res;
+    }
+
+    function compareGeneral(inning, half, outs, bases, sd, tiebreak) {
       if (half === BOTTOM && inning >= 9 && sd > 0) throw new Error("第 9 局起下半局主隊已領先，比賽已經結束");
       const st = B.states[`${outs}-${bases}`];
       const base = winProb(inning, half, outs, bases, sd, tiebreak);
@@ -138,17 +242,20 @@
           definition: "此局面沒有觸擊代碼、也沒有盜壘的打席，打完後的局面換算勝率再平均" } });
       const buntOk = outs < 2 && bases !== 0;
       const bunt = expectedValue(inning, half, outs, bases, sd, "bunt", tiebreak);
-      const bo = { key: "bunt", name: "短打（犧牲觸擊）", available: buntOk,
+      const bo = { key: "bunt", name: st.bunt ? st.bunt.label : "短打（犧牲觸擊）", available: buntOk,
         history: { ...bunt, delta: bunt.value == null ? null : r4(bunt.value - W0), note: note(bunt.n),
           definition: "此局面有觸擊代碼的打席（含觸擊失敗後改打），打完後的局面換算勝率再平均" } };
       if (buntOk) {
         const ideal = va(outs + 1, st.bunt.nb, st.bunt.runs);
+        const fail = va(outs + 1, bases, 0);
+        const ps = ideal === fail ? null : (W0 - fail) / (ideal - fail);
         bo.model = { ideal_state: st.bunt.ideal_state, ideal_value: r4(ideal), ideal_delta: r4(ideal - W0), ideal_runs: st.bunt.runs,
-          re_ideal_delta: st.bunt.re_ideal_delta, method: "理想犧牲＝打者出局、所有跑者各進一壘" };
+          fail_state: st.bunt.fail_state, fail_value: r4(fail), p_star_wp: ps == null ? null : r4(ps), success_rate: st.bunt.success_rate,
+          re_ideal_delta: st.bunt.re_ideal_delta, method: "成功＝打者出局、所有跑者各進一壘；失敗＝打者出局、跑者都沒推進；門檻＝損益兩平成功率" };
       }
       options.push(bo);
       if (!st.steal) {
-        options.push({ key: "steal", name: "盜壘", available: false, reason: "沒有可盜的空壘（無人在壘或滿壘）" });
+        options.push({ key: "steal", name: "盜壘", available: false, reason: "壘上沒有跑者" });
       } else {
         const s = st.steal;
         const Ws = va(outs, s.success_bases, s.runs), Wf = va(outs + 1, s.fail_bases, 0);
