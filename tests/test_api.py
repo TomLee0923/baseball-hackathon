@@ -189,6 +189,25 @@ def test_league_average_player_changes_nothing():
         assert d["dW"] == pytest.approx(0, abs=1e-12) and d["dRE"] == pytest.approx(0, abs=1e-12)
 
 
+def test_run_bonus_only_adds_value():
+    import players
+    import wp_tactics as wt
+    lm = players.profile()["batting"]["league_mix"]
+    s_or = players.profile()["steal"]["odds_ratio"]
+    assert s_or > 1
+    for case in [(8, 0, 0, 0, -1), (9, 1, 1, 0, 0), (3, 1, 2, 2, 2)]:
+        d = wt.batter_delta(*case, True, lm, lm, 1.0, s_or)
+        assert d["dW"] >= 0 and d["dRE"] >= 0
+
+
+def test_backtest_matches_rebas_pa_counts():
+    import wp_tactics as wt
+    bt = wt.player_backtest()
+    pa = {r["season"]: r["rebas_pa"] for r in bt["by_season"]}
+    assert pa == {2023: 448, 2024: 528, 2025: 479, 2026: 411}  # 和 Rebas 球員頁打席數一致
+    assert sum(r["predicted"] for r in bt["by_season"]) == pytest.approx(bt["predicted_total"], abs=0.5)
+
+
 def test_player_mode_win_prob(client):
     body = {"inning": 9, "half": "bottom", "score_diff": -1, "outs": 0, "runner_on_first": True, "runner_on_second": True}
     gen = client.post("/api/win-prob", json=body).json()
@@ -199,7 +218,8 @@ def test_player_mode_win_prob(client):
     assert pl["W_player"] > pl["W_league"]  # 他比聯盟平均打者好
     gb = {o["key"]: o for o in gen["options"]}["bunt"]["model"]
     bb = {o["key"]: o for o in bat["options"]}["bunt"]["model"]
-    assert bb["p_star_wp"] > gb["p_star_wp"]  # 打者越好，短打門檻越高
+    assert bb["p_star_wp"] > bb["p_star_wp_league_same"]  # 打者越好，短打門檻越高（同一套三種結果算法比較）
+    assert bb["player_better"] > 0 and bb["W_hit"] > bb["ideal_value"]  # 短打上壘比犧牲成功更好
     assert bb["p_star_wp_league"] == gb["p_star_wp"]
     rs = {o["key"]: o for o in run["options"]}["steal"]["model"]
     assert rs["p_used"] > rs["p_used_league"]  # 他盜壘比聯盟平均好

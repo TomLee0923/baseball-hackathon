@@ -9,6 +9,7 @@
   滾地球打成雙殺的比例（一壘有人、0–1 出局）                                  M_DP 個虛擬滾地球
   盜壘成功率                                                               M_STEAL 次虛擬盜壘
   短打成功率（犧牲或更好：安打、失誤、保送）                                   M_BUNT 次虛擬短打
+    另外把「犧牲成功」「短打上壘」分開收縮，讓短打上壘的價值可以分開算（wp_tactics.apply_player）
 收縮的目的：樣本不大時，好運或壞運不會被當成能力。
 """
 from __future__ import annotations
@@ -177,15 +178,22 @@ def profile(pid: str = "chen_chenwei") -> dict:
     n_outs = bunts["next_outs"].where(~bunts["next_is_half_end"], 3).fillna(3).astype(int)
     n_bases = bunts["next_bases"].where(~bunts["next_is_half_end"], 0).fillna(0).astype(int)
     runs = bunts["runs_on_play"].fillna(0).astype(int)
-    ok = pd.Series(False, index=bunts.index)
+    ideal = pd.Series(False, index=bunts.index)
     for b in range(1, 8):
         nb, r = tactics.advance_all(b)
         m = bunts["bases"] == b
-        ok |= m & (((n_outs == bunts["outs"] + 1) & (n_bases == nb) & (runs >= r)) | (n_outs == bunts["outs"]))
+        ideal |= m & (n_outs == bunts["outs"] + 1) & (n_bases == nb) & (runs >= r)
+    better = n_outs == bunts["outs"]  # 沒有出局：短打安打、失誤、保送等
+    ok = ideal | better
     p_lg_bunt = float(ok.mean())
     mine_b = bunts["batter"] == name
     k_b, n_b = int(ok[mine_b].sum()), int(mine_b.sum())
     p_bunt = (k_b + M_BUNT * p_lg_bunt) / (n_b + M_BUNT)
+    # 三種結果分開收縮（犧牲成功／比犧牲更好／其他），用來區分「短打上壘」的價值
+    lg_ideal, lg_better = float(ideal.mean()), float(better.mean())
+    k_ideal, k_better = int(ideal[mine_b].sum()), int(better[mine_b].sum())
+    p_ideal = (k_ideal + M_BUNT * lg_ideal) / (n_b + M_BUNT)
+    p_better = (k_better + M_BUNT * lg_better) / (n_b + M_BUNT)
     all_bunt_pa = pa[pa["has_bunt_code"] & (pa["batter"] == name)]
     bunt_hits = int(all_bunt_pa["result"].isin(["1B", "IH"]).sum())
 
@@ -221,6 +229,10 @@ def profile(pid: str = "chen_chenwei") -> dict:
                   "detail": f"2023–2026 能完整重建、單獨一人跑的盜壘 {n_st} 次，成功 {k_st} 次（雙盜壘、紀錄對不上的不算）"},
         "bunt": {"k": k_b, "n": n_b, "player_raw": round(k_b / n_b, 4) if n_b else None, "player": round(p_bunt, 4),
                  "league": round(p_lg_bunt, 4), "odds_ratio": round(odds(p_bunt) / odds(p_lg_bunt), 4), "shrink_m": M_BUNT,
+                 "k_ideal": k_ideal, "k_better": k_better,
+                 "player_ideal": round(p_ideal, 4), "player_better": round(p_better, 4),
+                 "league_ideal": round(lg_ideal, 4), "league_better": round(lg_better, 4),
+                 "ratio_ideal": round(p_ideal / lg_ideal, 4), "ratio_better": round(p_better / lg_better, 4),
                  "bunt_pa_all": int(len(all_bunt_pa)), "bunt_hits": bunt_hits, "sh_2026": box["SH"],
                  "note": "壘上有人、0–1 出局、有觸擊動作的打席裡，做成犧牲或更好（安打、失誤、保送）的比例（2023–2026）"},
         "reference_only": s26["splits_reference_only"],
