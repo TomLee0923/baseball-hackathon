@@ -342,14 +342,19 @@ def apply_player(res: dict, inning: int, half: int, outs: int, bases: int, sd: i
         "個人資料已往聯盟平均拉回，避免把運氣當能力。歷史平均含教練選擇偏誤，不是因果效果。"]
 
 
+@lru_cache(maxsize=None)
 def bunt_fail_rows(outs: int, bases: int) -> list[tuple[int, int, int, int]]:
-    """歷史上這個局面「失敗」的短打（不是標準犧牲、也不是沒有出局）之後的 (下一出局數, 下一壘況, 得分, 次數)。"""
-    t = transitions()
-    g = t[(t["outs"] == outs) & (t["bases"] == bases) & (t["kind"] == "bunt")]
+    """歷史上這個局面「失敗」的短打（不是標準犧牲、也不是點進場後沒出局）之後的 (下一出局數, 下一壘況, 得分, 次數)。
+    擺短打後改打的結果（安打、保送、三振）也算在這裡，所以失敗後的平均局面已含改打打出來的好結果。"""
+    df = read_observations()
+    g = df[df["bunt"] & df["valid_for_re"] & (df["outs"] == outs) & (df["bases"] == bases)].copy()
+    g["n_outs"] = g["next_outs"].where(~g["next_is_half_end"], 3).fillna(3).astype(int)
+    g["n_bases"] = g["next_bases"].where(~g["next_is_half_end"], 0).fillna(0).astype(int)
+    g["runs"] = g["runs_on_play"].fillna(0).astype(int)
     nb, r = tactics.advance_all(bases)
     ideal = (g["n_outs"] == outs + 1) & (g["n_bases"] == nb) & (g["runs"] >= r)
-    better = g["n_outs"] == outs
-    f = g[~ideal & ~better]
+    better = (g["n_outs"] == outs) & tactics.bunt_in_play(g) & ~ideal
+    f = g[~ideal & ~better].groupby(["n_outs", "n_bases", "runs"]).size().rename("n").reset_index()
     return [tuple(int(x) for x in row) for row in f[["n_outs", "n_bases", "runs", "n"]].values]
 
 
@@ -365,7 +370,7 @@ def bunt_fail_value(inning: int, half: int, outs: int, bases: int, sd: int, tieb
 
 def fail_label(outs: int, bases: int, n: int) -> str:
     base = state_label(outs + 1, bases) if outs + 1 < 3 else "半局結束"
-    return f"歷史上 {n} 次失敗短打的平均（多半是{base}，也含雙殺、野選）" if n >= MIN_TRANSITIONS else f"{base}（歷史樣本太少，假設打者出局、跑者沒推進）"
+    return f"歷史上 {n} 次沒做成犧牲或點進場上壘的短打打席平均（多半是{base}，也含雙殺、野選、擺短打後改打）" if n >= MIN_TRANSITIONS else f"{base}（歷史樣本太少，假設打者出局、跑者沒推進）"
 
 
 def compare_general(inning: int, half: int, outs: int, bases: int, score_diff: int, tiebreak: bool = True) -> dict:
@@ -531,6 +536,9 @@ def static_bundle() -> dict:
     trans = {}
     for (o, b, kind), g in t[t["kind"].isin(["normal", "bunt"])].groupby(["outs", "bases", "kind"]):
         trans[f"{o}-{b}-{kind}"] = g[["n_outs", "n_bases", "runs", "n"]].astype(int).values.tolist()
+    for o in range(2):
+        for b in range(1, 8):
+            trans[f"{o}-{b}-buntfail"] = [list(x) for x in bunt_fail_rows(o, b)]
     states = {}
     for o in range(3):
         for b in range(8):

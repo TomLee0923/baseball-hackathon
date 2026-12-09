@@ -369,10 +369,10 @@
         <div class="fact"><span class="v num">${f3(hand.R.AVG)}/${f3(hand.R.OBP)}/${f3(hand.R.SLG)}</span><span class="k">對右投（${int(hand.R.n_pa)} 打席，計算用）</span></div>
         <div class="fact"><span class="v num">${f3(hand.L.AVG)}/${f3(hand.L.OBP)}/${f3(hand.L.SLG)}</span><span class="k">對左投（${int(hand.L.n_pa)} 打席，計算用）</span></div>
       </div>
-      <p class="small muted">箭頭左邊是他的原始比例，右邊是往聯盟平均拉回後、計算用的數字。觸擊動作的打席共 ${p.bunt.bunt_pa_all} 次，其中 ${p.bunt.bunt_hits} 次是安打。${esc(p.steal.detail)}。</p>`;
+      <p class="small muted">箭頭左邊是他的原始比例，右邊是往聯盟平均拉回後、計算用的數字。觸擊動作的打席共 ${p.bunt.bunt_pa_all} 次，其中 ${p.bunt.bunt_hits} 次把球點進場打成安打（擺短打後改打的安打不算）。${esc(p.steal.detail)}。</p>`;
     const tb = p.batting.table, cat = (c) => tb.find((r) => r.cat === c);
     const why = `<div class="panel"><h3>為什麼做陳晨威：快又能打，教練最兩難</h3>
-      <p class="small">陳晨威速度快（盜壘拉回後 ${pct(p.steal.player, 0)}、短打上壘比例 ${pct(p.bunt.player_better, 0)}，聯盟 ${pct(p.bunt.league_better, 0)}），
+      <p class="small">陳晨威速度快（盜壘拉回後 ${pct(p.steal.player, 0)}、短打點進場上壘 ${pct(p.bunt.player_better, 0)}，聯盟 ${pct(p.bunt.league_better, 0)}），
       又不容易三振、長打不少（三振 ${pct(cat("K").player, 0)}，聯盟 ${pct(cat("K").league, 0)}；三壘安打 ${pct(cat("3B").player, 1)}，聯盟 ${pct(cat("3B").league, 1)}）。
       壘上有人時，教練常卡在「叫他短打」還是「讓他打」。這個模式就是把兩邊放在同一把尺（贏球機會）上比。</p>
       <ul class="reading small">
@@ -520,7 +520,7 @@
     // 卡片只放兩行：成功／失敗後的變化、歷史（或他的）成功率；細節放在「盜壘和短打的勝率是怎麼算的」
     const swing = plB ? `正常打擊 <span class="num">${fmt(W0)}</span>｜` : "";
     const both = `${swing}成功 <span class="num">→ ${fmt(sVal)}</span>｜失敗 <span class="num">→ ${fmt(fVal)}</span>（${unit}）`;
-    const hist = enough ? `<br>歷史上這個壘況短打成功 ${pct(sr.pct, 0)}（${int(sr.n)} 次，含短打上壘 ${pct(sr.pct_better, 0)}）。`
+    const hist = enough ? `<br>歷史上這個壘況短打成功 ${pct(sr.pct, 0)}（${int(sr.n)} 次，含點進場上壘 ${pct(sr.pct_better, 0)}）。`
       : `<br>這個壘況歷史上只有 ${int(sr.n || 0)} 次短打，樣本太少。`;
     if (ps == null || ps >= 1) return decisionCard("bunt", "no", name, "不建議短打",
       `就算一定成功，${unit}也比不上正常打擊。<br>${both}${runNote}`, "成功了也不划算");

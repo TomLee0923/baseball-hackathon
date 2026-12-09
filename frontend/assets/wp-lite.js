@@ -305,8 +305,7 @@
       if (buntOk) {
         const ideal = va(outs + 1, st.bunt.nb, st.bunt.runs);
         // 失敗＝歷史上失敗短打之後的局面平均（與 wp_tactics.bunt_fail_value 相同）
-        const rows = (B.transitions[`${outs}-${bases}-bunt`] || []).filter(([no, nb, r]) =>
-          !((no === outs + 1 && nb === st.bunt.nb && r >= st.bunt.runs) || no === outs));
+        const rows = B.transitions[`${outs}-${bases}-buntfail`] || [];
         const failN = rows.reduce((a, x) => a + x[3], 0);
         const fail = failN < B.MIN_TRANSITIONS ? va(outs + 1, bases, 0)
           : rows.reduce((a, [no, nb, r, n]) => a + va(no, nb, r) * n, 0) / failN;
@@ -314,7 +313,7 @@
         const wSucc = (sr1.n || 0) >= 30 && sr1.pct ? (sr1.pct_ideal * ideal + sr1.pct_better * wHit1) / sr1.pct : ideal;
         const ps = wSucc === fail ? null : (W0 - fail) / (wSucc - fail);
         const fBase = outs + 1 < 3 ? st.bunt.fail_state : "半局結束";
-        const fLabel = failN >= B.MIN_TRANSITIONS ? `歷史上 ${failN} 次失敗短打的平均（多半是${fBase}，也含雙殺、野選）` : `${fBase}（歷史樣本太少，假設打者出局、跑者沒推進）`;
+        const fLabel = failN >= B.MIN_TRANSITIONS ? `歷史上 ${failN} 次沒做成犧牲或點進場上壘的短打打席平均（多半是${fBase}，也含雙殺、野選、擺短打後改打）` : `${fBase}（歷史樣本太少，假設打者出局、跑者沒推進）`;
         const sr0 = st.bunt.success_rate, wHit = va(outs, st.bunt.nb | 1, st.bunt.runs);
         const ev = (sr0.n || 0) >= 30 ? sr0.pct_ideal * ideal + sr0.pct_better * wHit + (1 - sr0.pct_ideal - sr0.pct_better) * fail : null;
         bo.model = { ideal_state: st.bunt.ideal_state, ideal_value: r4(ideal), ideal_delta: r4(ideal - W0), ideal_runs: st.bunt.runs,
