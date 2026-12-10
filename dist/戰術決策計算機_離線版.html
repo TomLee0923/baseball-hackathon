@@ -903,12 +903,10 @@ details.more > summary:hover { color: var(--orange); }
     set(k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* 無法儲存時略過 */ } },
   };
   const PRESETS = [
-    { label: "9 局下同分，一壘有人", o: 0, b: 1, inning: 9, half: "bottom", diff: 0 },
-    { label: "8 局上落後 1 分，一壘有人", o: 0, b: 1, inning: 8, half: "top", diff: -1 },
-    { label: "9 局下落後 1 分，一二壘有人", o: 0, b: 3, inning: 9, half: "bottom", diff: -1 },
-    { label: "7 局下同分，1 出局二壘有人", o: 1, b: 2, inning: 7, half: "bottom", diff: 0 },
-    { label: "延長 10 局上同分", o: 0, b: 2, inning: 10, half: "top", diff: 0 },
-    { label: "比賽剛開始", o: 0, b: 0, inning: 1, half: "top", diff: 0 },
+    { label: "9 局下落後 1 分，0 出局一二壘有人", o: 0, b: 3, inning: 9, half: "bottom", diff: -1 },
+    { label: "9 局上同分，1 出局一三壘有人", o: 1, b: 5, inning: 9, half: "top", diff: 0 },
+    { label: "10 局下同分，0 出局二壘有人", o: 0, b: 2, inning: 10, half: "bottom", diff: 0 },
+    { label: "9 局下同分，0 出局一壘有人", o: 0, b: 1, inning: 9, half: "bottom", diff: 0 },
   ];
   const pp = (x, d = 1) => { if (x == null) return "—"; const v = Number((x * 100).toFixed(d)); return (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(d) + " 個百分點"; };
   const gameOver = () => S.half === "bottom" && S.inning >= 9 && S.diff > 0;
